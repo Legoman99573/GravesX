@@ -4,6 +4,7 @@ import dev.cwhead.GravesXProxy.protocol.Protocol.GraveSummary;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -26,6 +27,11 @@ public interface GraveStore {
      * Newest-first graves of an owner on one server.
      */
     List<GraveSummary> graves(UUID owner, String server, int limit) throws Exception;
+
+    /**
+     * After a full sync from a server: removes that server's graves of every owner not in {@code owners}.
+     */
+    void retainOwners(String server, Set<UUID> owners) throws Exception;
 
     /**
      * Removes all graves recorded for a server.

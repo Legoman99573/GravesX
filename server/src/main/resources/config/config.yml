@@ -245,7 +245,11 @@ settings:
     # The proxy's config.yml holds the optional global database (MySQL/MariaDB/PostgreSQL/MSSQL).
     proxy:
       # Should proxy support be enabled. Harmless on servers without a proxy.
-      enabled: true
+      enabled: false
+      # Network key from plugins/GravesX/proxy-key.txt on your proxy (starts with gxk1_). Required: every GravesX
+      # network message is signed with it, so players cannot fake messages by connecting to this server directly.
+      # Network features stay off while this is empty or wrong. Keep it secret.
+      key: ""
       # How often (seconds) grave counts are re-synced to the proxy, as a safety net.
       sync-interval-seconds: 60
       # Max graves per player reported to the proxy for listing/teleport selection.
@@ -254,6 +258,15 @@ settings:
       # Only enable this if several servers share ONE GravesX database and you want each server to
       # report only graves in worlds it has loaded.
       only-loaded-worlds: false
+      # Teleporting to a grave on another server (grave list GUI or /graves network tp).
+      # The countdown runs on the server the player starts on, before they are sent to the other server.
+      teleport:
+        # Seconds to wait before the player is sent. 0 = instant. graves.network.teleport.delay-bypass skips it.
+        delay: 0
+        # Cancel the countdown if the player moves.
+        cancel-on-move: true
+        # Also cancel on looking around, not just on leaving the block. Leave false for Vivecraft/controller players.
+        strict: false
 
     ##############
     # MultiCache #

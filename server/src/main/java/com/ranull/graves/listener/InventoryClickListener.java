@@ -9,6 +9,8 @@ import com.ranull.graves.type.Grave;
 import com.ranull.graves.util.InventoryUtil;
 import com.ranull.graves.util.StringUtil;
 import dev.cwhead.GravesX.event.GraveItemTakeEvent;
+import dev.cwhead.GravesX.proxy.NetworkGrave;
+import dev.cwhead.GravesX.proxy.ProxyBridge;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
@@ -256,7 +258,15 @@ public class InventoryClickListener implements Listener {
             }
 
             plugin.getEntityManager().runFunction(player, plugin.getConfigManager().getConfigSection("gui.menu.list.function", grave).getString("gui.menu.list.function", "menu"), grave);
-            plugin.getGUIManager().setGraveListItems(graveList.getInventory(), graveList.getUUID());
+            plugin.getGUIManager().setGraveListItems(graveList.getInventory(), graveList);
+        } else {
+            // A grave on another server of the proxy network: hand the teleport to the proxy.
+            NetworkGrave networkGrave = graveList.getNetworkGrave(slot);
+            ProxyBridge bridge = plugin.getProxyBridge();
+            if (networkGrave != null && bridge != null && event.getClick() != ClickType.SHIFT_LEFT) {
+                player.closeInventory();
+                bridge.teleportToGrave(player, networkGrave);
+            }
         }
 
         event.setCancelled(true);

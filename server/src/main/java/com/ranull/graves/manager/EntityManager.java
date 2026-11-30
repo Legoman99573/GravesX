@@ -32,6 +32,7 @@ import org.bukkit.metadata.MetadataValue;
 import org.bukkit.persistence.PersistentDataType;
 
 import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * Manages the operations and lifecycle of entities within the Graves plugin.
@@ -233,6 +234,52 @@ public class EntityManager extends EntityDataManager {
             Location initialLocation = entity.getLocation().clone();
             Location base = LocationUtil.roundLocation(location).clone();
 
+            resolveGraveTeleportLocation(entity, location, grave, resolvedTarget -> {
+                if (resolvedTarget == null) {
+                    plugin.getEntityManager().sendMessage(
+                            "message.teleport-failure",
+                            entity,
+                            base,
+                            grave
+                    );
+                    return;
+                }
+
+                handleResolvedTeleport(
+                        entity,
+                        base,
+                        grave,
+                        resolvedTarget,
+                        initialLocation
+                );
+            });
+        });
+    }
+
+    /**
+     * Works out where an entity should land when teleporting to a grave: two blocks in front of the grave's
+     * face when that is safe, otherwise the nearest safe spot. Runs on the correct region threads and calls
+     * back on the entity's thread with the target, or with {@code null} when no safe spot was found.
+     * Fires no events and applies no delay.
+     *
+     * @param entity   the entity that will teleport
+     * @param location the base location (usually the grave or death location)
+     * @param grave    the grave context
+     * @param callback receives the resolved target, or null
+     */
+    public void resolveGraveTeleportLocation(Entity entity, Location location, Grave grave, Consumer<Location> callback) {
+        if (entity == null || location == null || grave == null) {
+            return;
+        }
+
+        plugin.getSchedulerManager().execute(entity, () -> {
+            if (!entity.isValid()) {
+                return;
+            }
+
+            Location initialLocation = entity.getLocation().clone();
+            Location base = LocationUtil.roundLocation(location).clone();
+
             BlockFace face = BlockFaceUtil.getYawBlockFace(grave.getYaw());
 
             boolean faceRelative = plugin.getConfigManager()
@@ -288,24 +335,7 @@ public class EntityManager extends EntityDataManager {
                         return;
                     }
 
-                    if (resolvedTarget == null
-                            || resolvedTarget.getWorld() == null) {
-                        plugin.getEntityManager().sendMessage(
-                                "message.teleport-failure",
-                                entity,
-                                base,
-                                grave
-                        );
-                        return;
-                    }
-
-                    handleResolvedTeleport(
-                            entity,
-                            base,
-                            grave,
-                            resolvedTarget,
-                            initialLocation
-                    );
+                    callback.accept(resolvedTarget == null || resolvedTarget.getWorld() == null ? null : resolvedTarget);
                 });
             });
         });

@@ -55,6 +55,14 @@ public final class MemoryGraveStore implements GraveStore {
     }
 
     @Override
+    public void retainOwners(String server, Set<UUID> owners) {
+        String key = server.toLowerCase(Locale.ROOT);
+        graves.forEach((owner, perServer) -> {
+            if (!owners.contains(owner)) perServer.remove(key);
+        });
+    }
+
+    @Override
     public void forgetServer(String server) {
         String key = server.toLowerCase(Locale.ROOT);
         graves.values().forEach(m -> m.remove(key));

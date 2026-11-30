@@ -128,8 +128,12 @@ permissions:
     description: Can view grave counts across proxy servers
 
   graves.network.teleport:
-    default: op
+    default: true
     description: Can teleport to graves on other proxy servers
+
+  graves.network.teleport.delay-bypass:
+    default: op
+    description: Skips the countdown before teleporting to a grave on another proxy server
 
   graves.count:
     default: op

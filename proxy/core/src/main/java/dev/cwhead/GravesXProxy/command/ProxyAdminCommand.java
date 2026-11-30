@@ -61,6 +61,8 @@ public final class ProxyAdminCommand {
         }
 
         out.add("&7Graves stored in: &f" + core.storeDescription());
+        String fingerprint = core.keyFingerprint();
+        out.add(fingerprint == null ? "&cNetwork key: not loaded (see console)" : "&7Network key fingerprint: &f" + fingerprint + " &8(compare with each server's startup log)");
         out.add("&7/gravesproxy reload | forget <server>");
     }
 

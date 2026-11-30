@@ -146,6 +146,47 @@ public final class SqlGraveStore implements GraveStore {
     }
 
     @Override
+    public synchronized void retainOwners(String server, Set<UUID> owners) throws SQLException {
+        List<String> stale = new ArrayList<>();
+        try (PreparedStatement ps = conn().prepareStatement(
+                "SELECT DISTINCT owner_uuid FROM " + table + " WHERE server_name = ?")) {
+            ps.setString(1, server);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String owner = rs.getString(1).trim();
+                    try {
+                        if (!owners.contains(UUID.fromString(owner))) stale.add(owner);
+                    } catch (IllegalArgumentException e) {
+                        stale.add(owner);
+                    }
+                }
+            }
+        }
+
+        if (stale.isEmpty())
+            return;
+
+        Connection c = conn();
+        boolean auto = c.getAutoCommit();
+        c.setAutoCommit(false);
+        try (PreparedStatement del = c.prepareStatement(
+                "DELETE FROM " + table + " WHERE server_name = ? AND owner_uuid = ?")) {
+            for (String owner : stale) {
+                del.setString(1, server);
+                del.setString(2, owner);
+                del.addBatch();
+            }
+            del.executeBatch();
+            c.commit();
+        } catch (SQLException e) {
+            c.rollback();
+            throw e;
+        } finally {
+            c.setAutoCommit(auto);
+        }
+    }
+
+    @Override
     public synchronized void forgetServer(String server) throws SQLException {
         try (PreparedStatement ps = conn().prepareStatement("DELETE FROM " + table + " WHERE server_name = ?")) {
             ps.setString(1, server);

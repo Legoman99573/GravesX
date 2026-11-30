@@ -2,13 +2,23 @@ package dev.cwhead.GravesX.proxy;
 
 import com.ranull.graves.Graves;
 import com.ranull.graves.data.LocationData;
+import com.ranull.graves.integration.MiniMessage;
 import com.ranull.graves.type.Grave;
+import com.ranull.graves.util.StringUtil;
 import dev.cwhead.GravesX.compatibility.CompatibilityTeleport;
+import dev.cwhead.GravesX.event.GraveNetworkPostTeleportEvent;
+import dev.cwhead.GravesX.event.GraveNetworkPreTeleportEvent;
+import dev.cwhead.GravesX.event.GraveNetworkTeleportEvent;
+import dev.cwhead.GravesX.manager.SchedulerManager;
+import dev.cwhead.GravesXCommon.network.NetworkKey;
+import dev.cwhead.GravesXCommon.network.SecureChannel;
 import net.md_5.bungee.api.chat.ClickEvent;
 import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.Location;
+import org.bukkit.boss.BarColor;
+import org.bukkit.boss.BarStyle;
+import org.bukkit.boss.BossBar;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.messaging.PluginMessageListener;
@@ -27,32 +37,76 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * Bridge between GravesX and the GravesX Velocity/BungeeCord proxy plugin.
  */
 public class ProxyBridge implements PluginMessageListener {
     public static final String CHANNEL = "gravesx:proxy";
-    public static final int PROTOCOL_VERSION = 1;
-    private static final UUID LATEST = new UUID(0L, 0L);
+    public static final int PROTOCOL_VERSION = 4;
     private static final byte HELLO = 0x01;
     private static final byte GRAVES_UPDATE = 0x02;
-    private static final byte TELEPORT_REQUEST = 0x03;
     private static final byte NETWORK_REQUEST = 0x04;
+    private static final byte NETWORK_LIST_REQUEST = 0x05;
+    private static final byte TELEPORT_GRAVE_REQUEST = 0x06;
+    private static final byte RETURN_REQUEST = 0x07;
+    private static final byte SYNC_BEGIN = 0x08;
+    private static final byte SYNC_END = 0x09;
+    private static final byte PING = 0x0A;
+    private static final byte SYNC_COMPLETE = 0x16;
     private static final byte QUERY = 0x11;
     private static final byte TELEPORT_EXECUTE = 0x12;
     private static final byte NETWORK_RESPONSE = 0x13;
     private static final byte ACK = 0x14;
+    private static final byte NETWORK_LIST_RESPONSE = 0x15;
 
-    private static final String PREFIX = ChatColor.RED + "☠" + ChatColor.DARK_GRAY + " » " + ChatColor.RESET;
+    /**
+     * How long the grave list GUI waits for the proxy before opening with local graves only.
+     */
+    private static final long LIST_TIMEOUT_TICKS = 30L;
+
+    private record ListRequest(long token, Consumer<List<NetworkGrave>> callback) {}
+
 
     private final Graves plugin;
     private final Map<UUID, Integer> lastFingerprint = new ConcurrentHashMap<>();
     private final Set<UUID> dirty = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pending = ConcurrentHashMap.newKeySet();
     private final Map<UUID, Long> awaiting = new ConcurrentHashMap<>();
+    private final Map<UUID, ListRequest> listRequests = new ConcurrentHashMap<>();
+    /**
+     * Running network teleport countdowns; the value stops the countdown and removes its boss bar.
+     */
+    private final Map<UUID, Runnable> warmups = new ConcurrentHashMap<>();
+    /**
+     * This server's name on the proxy, as told by the proxy's QUERY. Null until the proxy has spoken.
+     */
+    private volatile String serverName;
+    /**
+     * Signs/verifies messages with settings.integration.proxy.key. Set before {@link #enabled} becomes true.
+     */
+    private volatile SecureChannel channel;
+    private volatile long lastRejectWarning;
     private final AtomicLong tokens = new AtomicLong();
     private volatile boolean enabled;
+    /**
+     * Set once a GravesX proxy has sent us anything, i.e. this server really is part of a GravesX network.
+     */
+    private volatile boolean proxyDetected;
+
+    // Full sync of every grave on this server (see startFullSync).
+    private static final java.security.SecureRandom SYNC_IDS = new java.security.SecureRandom();
+    private static final int SYNC_OWNERS_PER_TICK = 25;
+    private static final long SYNC_CONFIRM_TIMEOUT_TICKS = 200L;
+    /** Set on the first tick after startup, once every grave is loaded. */
+    private volatile boolean startupComplete;
+    /** True until the proxy confirms a full sync for its current session. */
+    private volatile boolean fullSyncNeeded = true;
+    private volatile boolean syncInProgress;
+    private volatile long pendingSyncId;
+    private volatile boolean hasProxySession;
+    private volatile long proxySession;
 
     public ProxyBridge(Graves plugin) {
         this.plugin = plugin;
@@ -61,13 +115,118 @@ public class ProxyBridge implements PluginMessageListener {
     public void enable() {
         if (enabled)
             return;
+
+        String keyText = plugin.getConfig().getString("settings.integration.proxy.key", "");
+        NetworkKey key;
+        try {
+            key = NetworkKey.parse(keyText);
+        } catch (IllegalArgumentException e) {
+            plugin.getLogger().warning("Proxy support is enabled but settings.integration.proxy.key is not valid ("
+                    + e.getMessage() + "). Copy the key from plugins/GravesX/proxy-key.txt on your proxy into"
+                    + " config.yml and run /graves reload. Network features stay off until then.");
+            return;
+        }
+        channel = new SecureChannel(key);
+
         enabled = true;
         plugin.getServer().getMessenger().registerOutgoingPluginChannel(plugin, CHANNEL);
         plugin.getServer().getMessenger().registerIncomingPluginChannel(plugin, CHANNEL, this);
 
         long period = Math.max(10L, plugin.getConfig().getLong("settings.integration.proxy.sync-interval-seconds", 60L)) * 20L;
         plugin.getSchedulerManager().runTaskTimer(this::periodicSync, 100L, period);
-        plugin.infoMessage("Proxy bridge enabled (channel " + CHANNEL + ").");
+        plugin.infoMessage("Proxy bridge enabled (channel " + CHANNEL + ", network key fingerprint " + key.fingerprint() + ").");
+
+        // Scheduled tasks first run once the server has finished starting (graves are loaded by then).
+        plugin.getSchedulerManager().runTask(this::onStartupComplete);
+    }
+
+    /**
+     * Queues a full sync of every grave on this server. It is sent as soon as a GravesX proxy is reachable:
+     * proxy messages travel over a player's connection, so on a fresh start that is when the first player joins.
+     */
+    private void onStartupComplete() {
+        if (!enabled)
+            return;
+
+        startupComplete = true;
+        Map<UUID, List<Grave>> snapshot = snapshotGraves();
+        int graves = snapshot.values().stream().mapToInt(List::size).sum();
+        plugin.infoMessage("Proxy sync: " + graves + " grave(s) of " + snapshot.size()
+                + " player(s) will be sent to the GravesX proxy once it is reachable.");
+
+        // After /graves reload players are already online: ask the proxy to introduce itself (it answers with QUERY).
+        Player carrier = anyPlayer();
+        if (carrier != null) {
+            send(carrier, build(PING, out -> { }));
+        }
+    }
+
+    /**
+     * Sends every grave on this server to the proxy: SYNC_BEGIN, one GRAVES_UPDATE per owner (spread over ticks),
+     * SYNC_END. The proxy confirms with SYNC_COMPLETE; until then the sync is retried.
+     */
+    private void startFullSync(Player carrier) {
+        if (!enabled || !startupComplete || syncInProgress)
+            return;
+
+        syncInProgress = true;
+        long id = SYNC_IDS.nextLong() | 1L; // never 0
+        pendingSyncId = id;
+
+        Map<UUID, List<Grave>> snapshot = snapshotGraves();
+        List<UUID> owners = new ArrayList<>(snapshot.keySet());
+        int graveCount = snapshot.values().stream().mapToInt(List::size).sum();
+
+        send(carrier, build(SYNC_BEGIN, out -> out.writeLong(id)));
+        sendSyncBatch(carrier, id, snapshot, owners, 0, graveCount);
+    }
+
+    private void sendSyncBatch(Player carrier, long id, Map<UUID, List<Grave>> snapshot, List<UUID> owners, int from, int graveCount) {
+        if (!enabled || pendingSyncId != id)
+            return;
+
+        if (!carrier.isOnline()) {
+            // The proxy will not confirm an incomplete sync; try again with someone else.
+            syncInProgress = false;
+            Player next = anyPlayer();
+            if (next != null) startFullSync(next);
+            return;
+        }
+
+        int to = Math.min(owners.size(), from + SYNC_OWNERS_PER_TICK);
+        for (int i = from; i < to; i++) {
+            UUID owner = owners.get(i);
+            sendGraves(owner, snapshot.get(owner), carrier, true);
+        }
+
+        if (to < owners.size()) {
+            plugin.getSchedulerManager().runTaskLater(carrier, () -> sendSyncBatch(carrier, id, snapshot, owners, to, graveCount), 1L);
+            return;
+        }
+
+        send(carrier, build(SYNC_END, out -> {
+            out.writeLong(id);
+            out.writeInt(owners.size());
+        }));
+        plugin.debugMessage("ProxyBridge: full sync sent (" + graveCount + " graves, " + owners.size() + " players), waiting for proxy", 1);
+
+        // No confirmation in time: allow a retry from the periodic sync or the next QUERY.
+        plugin.getSchedulerManager().runTaskLater(() -> {
+            if (pendingSyncId == id) syncInProgress = false;
+        }, SYNC_CONFIRM_TIMEOUT_TICKS);
+    }
+
+    /**
+     * Every non-abandoned grave on this server, grouped by owner.
+     */
+    private Map<UUID, List<Grave>> snapshotGraves() {
+        Map<UUID, List<Grave>> byOwner = new java.util.HashMap<>();
+        for (Grave grave : plugin.getCacheManager().getGraveMap().values()) {
+            if (grave != null && !grave.isAbandoned() && grave.getOwnerUUID() != null) {
+                byOwner.computeIfAbsent(grave.getOwnerUUID(), k -> new ArrayList<>()).add(grave);
+            }
+        }
+        return byOwner;
     }
 
     public void disable() {
@@ -80,6 +239,22 @@ public class ProxyBridge implements PluginMessageListener {
         dirty.clear();
         pending.clear();
         awaiting.clear();
+        listRequests.clear();
+        for (UUID id : new ArrayList<>(warmups.keySet())) {
+            cancelWarmup(id);
+        }
+        proxyDetected = false;
+        serverName = null;
+        channel = null;
+    }
+
+    /**
+     * Gets this server's name on the proxy network.
+     *
+     * @return The server name, or null if no GravesX proxy has told us yet.
+     */
+    public String getServerName() {
+        return serverName;
     }
 
     public boolean isEnabled() {
@@ -87,10 +262,153 @@ public class ProxyBridge implements PluginMessageListener {
     }
 
     /**
+     * Whether network graves should be shown to this player: proxy support is on, a GravesX proxy has
+     * answered, the player may use network features and the list GUI has network graves enabled.
+     */
+    public boolean isNetworkListAvailable(Player player) {
+        return enabled && proxyDetected
+                && plugin.getConfig().getBoolean("gui.menu.list.network.enabled", true)
+                && plugin.getPermissionManager().hasGrantedPermission("graves.network", player);
+    }
+
+    /**
+     * Asks the proxy for the player's graves on other servers. The callback runs on the player's thread with the
+     * graves, or with an empty list if the proxy does not answer in time.
+     */
+    public void requestNetworkList(Player player, Consumer<List<NetworkGrave>> callback) {
+        ListRequest request = new ListRequest(tokens.incrementAndGet(), callback);
+        listRequests.put(player.getUniqueId(), request);
+        send(player, build(NETWORK_LIST_REQUEST, out -> { }));
+
+        plugin.getSchedulerManager().runTaskLater(player, () -> {
+            if (listRequests.remove(player.getUniqueId(), request) && player.isOnline()) {
+                plugin.debugMessage("ProxyBridge: no network list from proxy, showing local graves only", 2);
+                callback.accept(List.of());
+            }
+        }, LIST_TIMEOUT_TICKS);
+    }
+
+    /**
+     * Sends the player to a grave on another server (clicked in the grave list GUI).
+     */
+    public void teleportToGrave(Player player, NetworkGrave grave) {
+        startNetworkTeleport(player, grave.server(), grave.id(), grave);
+    }
+
+    /**
+     * Source-server half of a network teleport: permission check, {@link GraveNetworkPreTeleportEvent},
+     * the optional countdown, then the request to the proxy.
+     *
+     * @param graveId the grave's UUID
+     * @param grave   the grave's details when picked in the GUI, or null when picked by command
+     */
+    private void startNetworkTeleport(Player player, String server, UUID graveId, NetworkGrave grave) {
+        if (!enabled)
+            return;
+
+        if (!plugin.getPermissionManager().hasGrantedPermission("graves.network.teleport", player)) {
+            plugin.getEntityManager().sendMessage("message.permission-denied", player);
+            return;
+        }
+
+        GraveNetworkPreTeleportEvent pre = new GraveNetworkPreTeleportEvent(player, serverName, server, graveId, grave);
+        plugin.getServer().getPluginManager().callEvent(pre);
+        if (pre.isCancelled())
+            return;
+
+        Runnable send = () -> request(player, build(TELEPORT_GRAVE_REQUEST, out -> {
+            out.writeUTF(server);
+            writeUuid(out, graveId);
+        }));
+
+        long delay = Math.max(0L, plugin.getConfig().getLong("settings.integration.proxy.teleport.delay", 0L));
+        if (delay == 0L || plugin.getPermissionManager().hasGrantedPermission("graves.network.teleport.delay-bypass", player)) {
+            send.run();
+            return;
+        }
+
+        startWarmup(player, server, delay, send);
+    }
+
+    /**
+     * Counts down on the source server before the player is handed to the proxy, like the local teleport delay.
+     */
+    private void startWarmup(Player player, String server, long delaySeconds, Runnable send) {
+        UUID id = player.getUniqueId();
+        cancelWarmup(id);
+
+        String path = "settings.integration.proxy.teleport.";
+        boolean cancelOnMove = plugin.getConfig().getBoolean(path + "cancel-on-move", true);
+        boolean strict = plugin.getConfig().getBoolean(path + "strict", false);
+        // Translated per player (client locale, with the usual language fallbacks).
+        String waiting = plugin.getLanguageManager().get(player, "message.network.teleport-waiting");
+
+        BossBar bossBar = plugin.getServer().createBossBar(
+                formatWarmup(waiting, player, server, delaySeconds), BarColor.RED, BarStyle.SOLID);
+        bossBar.addPlayer(player);
+
+        Location start = player.getLocation().clone();
+        long[] secondsLeft = {delaySeconds};
+        SchedulerManager.Task[] taskRef = new SchedulerManager.Task[1];
+
+        Runnable stop = () -> {
+            bossBar.removeAll();
+            if (taskRef[0] != null) taskRef[0].cancel();
+        };
+        warmups.put(id, stop);
+
+        taskRef[0] = plugin.getSchedulerManager().returnable().runTaskTimer(player, () -> {
+            if (!warmups.containsKey(id)) {
+                stop.run();
+                return;
+            }
+
+            if (!player.isOnline()) {
+                cancelWarmup(id);
+                return;
+            }
+
+            if (cancelOnMove) {
+                Location now = player.getLocation();
+                boolean moved = strict ? !now.equals(start) : !now.getBlock().equals(start.getBlock());
+                if (moved) {
+                    cancelWarmup(id);
+                    plugin.getEntityManager().sendMessage("message.teleport-cancelled", player);
+                    return;
+                }
+            }
+
+            if (secondsLeft[0] > 0) {
+                bossBar.setTitle(formatWarmup(waiting, player, server, secondsLeft[0]));
+                bossBar.setProgress(Math.max(0.0, Math.min(1.0, (double) secondsLeft[0] / delaySeconds)));
+                secondsLeft[0]--;
+                return;
+            }
+
+            cancelWarmup(id);
+            send.run();
+        }, 0L, 20L);
+    }
+
+    private void cancelWarmup(UUID id) {
+        Runnable stop = warmups.remove(id);
+        if (stop != null)
+            stop.run();
+    }
+
+    private String formatWarmup(String text, Player player, String server, long seconds) {
+        String parsed = StringUtil.parseString(text
+                .replace("%server%", server)
+                .replace("%seconds%", String.valueOf(seconds)), player, plugin);
+        return plugin.getIntegrationManager().hasMiniMessage() ? MiniMessage.parseString(parsed) : parsed;
+    }
+
+    /**
      * A player joined this server: introduce ourselves and push their graves.
      */
     public void onPlayerJoin(Player player) {
         if (!enabled) return;
+        cancelWarmup(player.getUniqueId()); // left over from a previous session on this server
         plugin.getSchedulerManager().runTaskLater(player, () -> {
             if (!player.isOnline()) return;
             sendHello(player);
@@ -123,11 +441,17 @@ public class ProxyBridge implements PluginMessageListener {
         if (!enabled)
             return;
 
+        Player carrier = anyPlayer();
+
+        // Retry a full sync the proxy has not confirmed yet.
+        if (carrier != null && proxyDetected && fullSyncNeeded && !syncInProgress) {
+            startFullSync(carrier);
+            return;
+        }
+
         for (Player player : Bukkit.getOnlinePlayers()) {
             sendGraves(player.getUniqueId(), player);
         }
-
-        Player carrier = anyPlayer();
 
         if (carrier != null)
             flushDirty(carrier);
@@ -168,11 +492,20 @@ public class ProxyBridge implements PluginMessageListener {
     }
 
     private void sendGraves(UUID owner, Player carrier) {
+        sendGraves(owner, plugin.getGraveManager().getGraveList(owner), carrier, false);
+    }
+
+    /**
+     * Sends one owner's graves to the proxy.
+     *
+     * @param force send even if nothing changed since the last send (full sync)
+     */
+    private void sendGraves(UUID owner, List<Grave> ownerGraves, Player carrier, boolean force) {
         boolean onlyLoaded = plugin.getConfig().getBoolean("settings.integration.proxy.only-loaded-worlds", false);
         int max = Math.max(1, plugin.getConfig().getInt("settings.integration.proxy.max-synced-graves", 200));
 
         List<Grave> graves = new ArrayList<>();
-        for (Grave grave : plugin.getGraveManager().getGraveList(owner)) {
+        for (Grave grave : ownerGraves) {
             LocationData ld = grave.getLocationDeathData();
             if (ld == null || ld.getWorldName() == null)
                 continue;
@@ -191,7 +524,7 @@ public class ProxyBridge implements PluginMessageListener {
         }
 
         Integer previous = lastFingerprint.put(owner, fingerprint);
-        if (previous != null && previous == fingerprint) return;
+        if (!force && previous != null && previous == fingerprint) return;
 
         List<Grave> shown = graves.size() > max ? graves.subList(0, max) : graves;
         send(carrier, build(GRAVES_UPDATE, out -> {
@@ -215,9 +548,14 @@ public class ProxyBridge implements PluginMessageListener {
         if (carrier == null || !enabled)
             return;
 
+        SecureChannel ch = channel;
+        if (ch == null)
+            return;
+
+        byte[] sealed = ch.seal(SecureChannel.Direction.TO_PROXY, carrier.getUniqueId(), data);
         plugin.getSchedulerManager().execute(carrier, () -> {
             if (carrier.isOnline()) {
-                carrier.sendPluginMessage(plugin, CHANNEL, data);
+                carrier.sendPluginMessage(plugin, CHANNEL, sealed);
             }
         });
     }
@@ -226,13 +564,58 @@ public class ProxyBridge implements PluginMessageListener {
     public void onPluginMessageReceived(String channel, Player player, byte[] message) {
         if (!enabled || !CHANNEL.equals(channel)) return;
 
-        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(message))) {
+        // Anything not signed with our network key is dropped: it may come from a client connected directly
+        // to this server, or from a proxy that has a different key.
+        byte[] body;
+        try {
+            body = this.channel.open(SecureChannel.Direction.TO_SERVER, player.getUniqueId(), message);
+        } catch (SecurityException e) {
+            long now = System.currentTimeMillis();
+            if (now - lastRejectWarning > 60_000L) {
+                lastRejectWarning = now;
+                plugin.getLogger().warning("Rejected a GravesX network message carried by " + player.getName() + ": "
+                        + e.getMessage() + ". If your proxy sent it, check that settings.integration.proxy.key matches"
+                        + " the proxy's proxy-key.txt.");
+            }
+            return;
+        }
+
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(body))) {
             byte op = in.readByte();
+            proxyDetected = true;
             switch (op) {
                 case QUERY -> {
+                    in.readInt(); // proxy protocol version; HELLO reports ours and the proxy warns on mismatch
+                    if (in.available() > 0) {
+                        serverName = in.readUTF();
+                    }
+                    if (in.available() >= Long.BYTES) {
+                        long session = in.readLong();
+                        if (!hasProxySession || session != proxySession) {
+                            // First contact since this server started, or the proxy restarted: send everything.
+                            proxySession = session;
+                            hasProxySession = true;
+                            fullSyncNeeded = true;
+                        }
+                    }
                     sendHello(player);
-                    lastFingerprint.remove(player.getUniqueId());
-                    sendGraves(player.getUniqueId(), player);
+
+                    if (fullSyncNeeded && startupComplete) {
+                        startFullSync(player);
+                    } else {
+                        lastFingerprint.remove(player.getUniqueId());
+                        sendGraves(player.getUniqueId(), player);
+                    }
+                }
+
+                case SYNC_COMPLETE -> {
+                    long id = in.readLong();
+                    if (id == pendingSyncId) {
+                        pendingSyncId = 0L;
+                        syncInProgress = false;
+                        fullSyncNeeded = false;
+                        plugin.infoMessage("Proxy sync: the GravesX proxy confirmed it has every grave on this server.");
+                    }
                 }
 
                 case ACK -> awaiting.remove(player.getUniqueId());
@@ -240,14 +623,25 @@ public class ProxyBridge implements PluginMessageListener {
                 case TELEPORT_EXECUTE -> {
                     UUID target = readUuid(in);
                     UUID grave = readUuid(in);
+                    String origin = in.available() > 0 ? in.readUTF() : "";
                     if (target.equals(player.getUniqueId())) {
-                        executeTeleport(player, grave);
+                        executeTeleport(player, grave, origin.isEmpty() ? null : origin);
                     }
                 }
 
                 case NETWORK_RESPONSE -> {
                     awaiting.remove(player.getUniqueId());
                     showNetwork(player, in);
+                }
+
+                case NETWORK_LIST_RESPONSE -> {
+                    List<NetworkGrave> graves = readNetworkList(in);
+                    ListRequest request = listRequests.remove(player.getUniqueId());
+                    if (request != null) {
+                        plugin.getSchedulerManager().execute(player, () -> {
+                            if (player.isOnline()) request.callback().accept(graves);
+                        });
+                    }
                 }
 
                 default -> plugin.debugMessage("ProxyBridge: unknown opcode " + op, 2);
@@ -257,7 +651,13 @@ public class ProxyBridge implements PluginMessageListener {
         }
     }
 
-    private void executeTeleport(Player player, UUID graveId) {
+    /**
+     * Target-server half of a network teleport: find the grave, fire {@link GraveNetworkTeleportEvent},
+     * teleport, then fire {@link GraveNetworkPostTeleportEvent}. A cancel sends the player back.
+     *
+     * @param origin the server the teleport started on, or null if the proxy did not say
+     */
+    private void executeTeleport(Player player, UUID graveId, String origin) {
         plugin.getSchedulerManager().runTaskLater(player, () -> {
             if (!player.isOnline()) return;
 
@@ -267,44 +667,98 @@ public class ProxyBridge implements PluginMessageListener {
             }
 
             Grave grave = null;
-            List<Grave> graves = plugin.getGraveManager().getGraveList(player);
-            if (!LATEST.equals(graveId)) {
-                for (Grave g : graves) {
-                    if (g.getUUID().equals(graveId)) {
-                        grave = g;
-                        break;
-                    }
+            for (Grave g : plugin.getGraveManager().getGraveList(player)) {
+                if (g.getUUID().equals(graveId)) {
+                    grave = g;
+                    break;
                 }
-            } else if (!graves.isEmpty()) {
-                grave = graves.stream().max(Comparator.comparingLong(Grave::getTimeCreation)).orElse(null);
             }
 
             if (grave == null) {
-                player.sendMessage(PREFIX + ChatColor.RED + "That grave no longer exists on this server.");
+                message(player, "grave-gone");
                 return;
             }
 
             Location deathLoc = grave.getLocationDeath();
             if (deathLoc == null || deathLoc.getWorld() == null) {
-                player.sendMessage(PREFIX + "Grave location is unavailable.");
+                message(player, "location-unavailable");
                 return;
             }
 
-            if (plugin.getPermissionManager().hasGrantedPermission("graves.teleport.command.free", player)) {
-                CompatibilityTeleport.teleportSafely(player, deathLoc, plugin).thenAccept(ok -> {
-                    if (!ok) {
-                        player.sendMessage(PREFIX + "Teleport failed.");
-                    }
-                });
-            } else {
+            Location base = deathLoc;
+            if (!plugin.getPermissionManager().hasGrantedPermission("graves.teleport.command.free", player)) {
                 List<Location> options = plugin.getGraveManager().getGraveLocationList(player.getLocation(), grave);
                 if (options.isEmpty()) {
-                    player.sendMessage(PREFIX + "Teleport failed.");
+                    message(player, "teleport-failed");
                     return;
                 }
-                plugin.getEntityManager().teleportEntity(player, options.get(0), grave);
+                base = options.get(0);
             }
+
+            Grave finalGrave = grave;
+            Location finalBase = base;
+            // The countdown already ran on the source server, so no local delay here.
+            plugin.getEntityManager().resolveGraveTeleportLocation(player, base, grave, target -> {
+                if (target == null) {
+                    plugin.getEntityManager().sendMessage("message.teleport-failure", player, finalBase, finalGrave);
+                    return;
+                }
+                teleportArrived(player, finalGrave, target, origin);
+            });
         }, 20L);
+    }
+
+    private void teleportArrived(Player player, Grave grave, Location target, String origin) {
+        String here = serverName != null ? serverName : "";
+
+        GraveNetworkTeleportEvent event = new GraveNetworkTeleportEvent(player, origin, here, grave, target);
+        plugin.getServer().getPluginManager().callEvent(event);
+        if (event.isCancelled()) {
+            plugin.debugMessage("ProxyBridge: GraveNetworkTeleportEvent cancelled for " + player.getName(), 2);
+            if (event.isCrossServer()) {
+                returnToOrigin(player, origin);
+            }
+            return;
+        }
+
+        Location from = player.getLocation().clone();
+        CompatibilityTeleport.teleportSafely(player, event.getLocation(), plugin).whenComplete((ok, exception) ->
+                plugin.getSchedulerManager().execute(player, () -> {
+                    if (!player.isOnline())
+                        return;
+
+                    if (exception != null || !Boolean.TRUE.equals(ok)) {
+                        message(player, "teleport-failed");
+                        return;
+                    }
+
+                    Location to = player.getLocation().clone();
+                    GraveNetworkPostTeleportEvent post = new GraveNetworkPostTeleportEvent(player, origin, here, grave, from, to);
+                    plugin.getServer().getPluginManager().callEvent(post);
+
+                    if (post.isCancelled()) {
+                        plugin.debugMessage("ProxyBridge: GraveNetworkPostTeleportEvent cancelled for " + player.getName(), 2);
+                        if (post.isCrossServer()) {
+                            returnToOrigin(player, origin);
+                        } else {
+                            CompatibilityTeleport.teleportSafely(player, from, plugin);
+                        }
+                        return;
+                    }
+
+                    plugin.getEntityManager().sendMessage("message.teleport", player, to, grave);
+                    plugin.getEntityManager().playPlayerSound("sound.teleport", player, to, grave);
+                }));
+    }
+
+    /**
+     * Asks the proxy to send the player back to the server the network teleport started on.
+     */
+    private void returnToOrigin(Player player, String origin) {
+        if (origin == null || origin.isEmpty() || origin.equalsIgnoreCase(serverName))
+            return;
+
+        send(player, build(RETURN_REQUEST, out -> out.writeUTF(origin)));
     }
 
     /**
@@ -312,7 +766,8 @@ public class ProxyBridge implements PluginMessageListener {
      */
     public void handleCommand(CommandSender sender, String[] args) {
         if (!(sender instanceof Player player)) {
-            sender.sendMessage("Only players can use the network command.");
+            String text = format(null, "players-only", false);
+            if (!text.isEmpty()) sender.sendMessage(text);
             return;
         }
 
@@ -322,26 +777,21 @@ public class ProxyBridge implements PluginMessageListener {
         }
 
         if (!enabled) {
-            player.sendMessage(PREFIX + ChatColor.RED + "Proxy support is disabled in the GravesX config.");
+            message(player, "disabled");
             return;
         }
 
         String sub = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "";
         switch (sub) {
-            case "" -> request(player, build(NETWORK_REQUEST, out -> {
-                writeUuid(out, player.getUniqueId());
-                out.writeUTF("");
-            }));
+            // The proxy identifies the player from the connection that carried the message.
+            case "" -> request(player, build(NETWORK_REQUEST, out -> out.writeUTF("")));
 
             case "list" -> {
                 if (args.length < 3) {
-                    player.sendMessage(PREFIX + ChatColor.RED + "/graves network list {server}");
+                    message(player, "usage-list");
                     return;
                 }
-                request(player, build(NETWORK_REQUEST, out -> {
-                    writeUuid(out, player.getUniqueId());
-                    out.writeUTF(args[2]);
-                }));
+                request(player, build(NETWORK_REQUEST, out -> out.writeUTF(args[2])));
             }
 
             case "tp", "teleport" -> {
@@ -349,34 +799,24 @@ public class ProxyBridge implements PluginMessageListener {
                     plugin.getEntityManager().sendMessage("message.permission-denied", player);
                     return;
                 }
-                if (args.length < 3) {
-                    player.sendMessage(PREFIX + ChatColor.RED + "/graves network tp {server} [number]");
+                if (args.length < 4) {
+                    message(player, "usage-teleport");
                     return;
                 }
-                int index = 0;
-                if (args.length > 3) {
-                    try {
-                        index = Integer.parseInt(args[3]);
-                    } catch (NumberFormatException e) {
-                        player.sendMessage(PREFIX + ChatColor.RED + "Grave number must be a number.");
-                        return;
-                    }
-                    if (index < 1) {
-                        player.sendMessage(PREFIX + ChatColor.RED + "Grave number must be 1 or higher.");
-                        return;
-                    }
+                UUID graveId;
+                try {
+                    graveId = UUID.fromString(args[3]);
+                } catch (IllegalArgumentException e) {
+                    message(player, "invalid-uuid");
+                    return;
                 }
-                final int finalIndex = index;
-                request(player, build(TELEPORT_REQUEST, out -> {
-                    out.writeUTF(args[2]);
-                    out.writeInt(finalIndex);
-                }));
+                startNetworkTeleport(player, args[2], graveId, null);
             }
 
             default -> {
-                player.sendMessage(PREFIX + ChatColor.RED + "/graves network" + ChatColor.DARK_GRAY + " - " + ChatColor.RESET + "Grave counts per server");
-                player.sendMessage(PREFIX + ChatColor.RED + "/graves network list {server}" + ChatColor.DARK_GRAY + " - " + ChatColor.RESET + "Graves on a server");
-                player.sendMessage(PREFIX + ChatColor.RED + "/graves network tp {server} [number]" + ChatColor.DARK_GRAY + " - " + ChatColor.RESET + "Teleport to a grave on another server");
+                message(player, "help-overview");
+                message(player, "help-list");
+                message(player, "help-teleport");
             }
         }
     }
@@ -401,7 +841,7 @@ public class ProxyBridge implements PluginMessageListener {
 
         plugin.getSchedulerManager().runTaskLater(player, () -> {
             if (awaiting.remove(player.getUniqueId(), token)) {
-                player.sendMessage(PREFIX + ChatColor.RED + "No GravesX proxy responded. Is the GravesX Velocity/BungeeCord plugin installed on your proxy?");
+                message(player, "no-response");
             }
         }, 60L);
     }
@@ -413,10 +853,10 @@ public class ProxyBridge implements PluginMessageListener {
 
         boolean canTeleport = plugin.getPermissionManager().hasGrantedPermission("graves.network.teleport", player);
 
-        player.sendMessage(PREFIX + ChatColor.RED + "Graves across the network");
+        message(player, "header");
 
         if (servers == 0) {
-            player.sendMessage(ChatColor.GRAY + "No GravesX servers are available.");
+            line(player, "no-servers");
         }
 
         for (int i = 0; i < servers; i++) {
@@ -425,68 +865,151 @@ public class ProxyBridge implements PluginMessageListener {
             boolean installed = in.readBoolean();
             int count = in.readInt();
 
-            TextComponent line = new TextComponent(ChatColor.WHITE + name + ChatColor.DARK_GRAY + " - ");
+            TextComponent line = component(format(player, "server", false, "server", name));
             if (!installed) {
-                line.addExtra(ChatColor.GRAY + "GravesX not detected");
+                line.addExtra(component(format(player, "not-detected", false, "server", name)));
             } else {
-                line.addExtra((count > 0 ? ChatColor.RED : ChatColor.GRAY) + String.valueOf(count) + ChatColor.GRAY
-                        + (count == 1 ? " grave" : " graves"));
+                String countKey = count == 0 ? "count-none" : count == 1 ? "count-one" : "count-many";
+                line.addExtra(component(format(player, countKey, false, "server", name, "count", String.valueOf(count))));
                 if (here) {
-                    line.addExtra(ChatColor.DARK_GRAY + " (you are here)");
+                    line.addExtra(component(format(player, "you-are-here", false, "server", name)));
                 }
                 if (count > 0) {
-                    line.addExtra(button(" [List]", ChatColor.YELLOW, "/graves network list " + name));
-                    if (canTeleport) {
-                        line.addExtra(button(" [Teleport]", ChatColor.GREEN, "/graves network tp " + name));
-                    }
+                    line.addExtra(button(format(player, "button-list", false, "server", name), "/graves network list " + name));
                 }
             }
-            player.spigot().sendMessage(line);
+            send(player, line);
         }
 
         int graves = in.readInt();
 
         if (!detail.isEmpty()) {
-            player.sendMessage(ChatColor.RED + "Graves on " + ChatColor.WHITE + detail + ChatColor.RED + ":");
+            line(player, "detail-header", "server", detail);
             if (graves == 0) {
-                player.sendMessage(ChatColor.GRAY + "None.");
+                line(player, "detail-none", "server", detail);
             }
         }
         long now = System.currentTimeMillis();
 
         for (int i = 0; i < graves; i++) {
-            readUuid(in);
+            UUID graveId = readUuid(in);
             String world = in.readUTF();
             double x = in.readDouble();
             double y = in.readDouble();
             double z = in.readDouble();
             long created = in.readLong();
 
-            TextComponent line = new TextComponent(ChatColor.DARK_GRAY + "#" + (i + 1) + " " + ChatColor.WHITE + world + ChatColor.GRAY + " " + Math.round(x) + ", " + Math.round(y) + ", " + Math.round(z) + ChatColor.DARK_GRAY + " (" + age(now - created) + ")");
+            TextComponent line = component(format(player, "grave", false,
+                    "server", detail,
+                    "world", world,
+                    "x", String.valueOf(Math.round(x)),
+                    "y", String.valueOf(Math.round(y)),
+                    "z", String.valueOf(Math.round(z)),
+                    "age", age(plugin, player, now - created)));
             if (canTeleport && !detail.isEmpty()) {
-                line.addExtra(button(" [Teleport]", ChatColor.GREEN, "/graves network tp " + detail + " " + (i + 1)));
+                line.addExtra(button(format(player, "button-teleport", false, "server", detail), "/graves network tp " + detail + " " + graveId));
             }
 
-            player.spigot().sendMessage(line);
+            send(player, line);
         }
     }
 
-    private static TextComponent button(String text, ChatColor color, String command) {
-        TextComponent component = new TextComponent(color + text);
+    /**
+     * Formats {@code message.network.<key>} from the player's language: replaces %name% placeholders
+     * (given as name, value pairs), PlaceholderAPI/colour codes and MiniMessage.
+     *
+     * @param player     the viewer, or null for the server's default language
+     * @param withPrefix whether to put {@code message.prefix} in front
+     * @return the formatted text, or "" when the message is empty (disabled)
+     */
+    private String format(Player player, String key, boolean withPrefix, String... replacements) {
+        String text = plugin.getLanguageManager().get(player, "message.network." + key);
+        if (text == null || text.isEmpty())
+            return "";
+
+        for (int i = 0; i + 1 < replacements.length; i += 2) {
+            text = text.replace("%" + replacements[i] + "%", replacements[i + 1]);
+        }
+
+        if (withPrefix) {
+            String prefix = plugin.getLanguageManager().get(player, "message.prefix");
+            if (prefix != null && !prefix.isEmpty()) text = prefix + text;
+        }
+
+        String parsed = player != null ? StringUtil.parseString(text, player, plugin) : StringUtil.parseString(text, plugin);
+        return plugin.getIntegrationManager().hasMiniMessage() ? MiniMessage.parseString(parsed) : parsed;
+    }
+
+    /**
+     * Sends {@code message.network.<key>} with the language prefix, unless the message is empty.
+     */
+    private void message(Player player, String key, String... replacements) {
+        String text = format(player, key, true, replacements);
+        if (!text.isEmpty()) player.sendMessage(text);
+    }
+
+    /**
+     * Sends {@code message.network.<key>} without the prefix (list lines), unless the message is empty.
+     */
+    private void line(Player player, String key, String... replacements) {
+        String text = format(player, key, false, replacements);
+        if (!text.isEmpty()) player.sendMessage(text);
+    }
+
+    private static TextComponent component(String legacyText) {
+        return new TextComponent(TextComponent.fromLegacyText(legacyText));
+    }
+
+    private static void send(Player player, TextComponent line) {
+        if (!line.toPlainText().isEmpty()) player.spigot().sendMessage(line);
+    }
+
+    private static List<NetworkGrave> readNetworkList(DataInputStream in) throws IOException {
+        List<NetworkGrave> graves = new ArrayList<>();
+        int servers = in.readInt();
+        for (int s = 0; s < servers; s++) {
+            String server = in.readUTF();
+            in.readInt(); // total on that server; we list what was sent
+            int n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                graves.add(new NetworkGrave(server, readUuid(in), in.readUTF(),
+                        in.readDouble(), in.readDouble(), in.readDouble(), in.readLong()));
+            }
+        }
+        return graves;
+    }
+
+    private static TextComponent button(String legacyText, String command) {
+        TextComponent component = component(legacyText);
         component.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command));
         return component;
     }
 
-    private static String age(long millis) {
+    /**
+     * How old something is, in the viewer's language (message.network.age-minutes / -hours / -days).
+     * Returns the raw language text (colour codes not yet parsed), to be placed into another message.
+     *
+     * @param viewer the player reading it, or null for the server's default language
+     */
+    public static String age(Graves plugin, Player viewer, long millis) {
         long minutes = Math.max(0L, millis) / 60_000L;
-        if (minutes < 60)
-            return minutes + "m ago";
-
         long hours = minutes / 60;
-        if (hours < 48)
-            return hours + "h ago";
 
-        return (hours / 24) + "d ago";
+        String key;
+        long amount;
+        if (minutes < 60) {
+            key = "age-minutes";
+            amount = minutes;
+        } else if (hours < 48) {
+            key = "age-hours";
+            amount = hours;
+        } else {
+            key = "age-days";
+            amount = hours / 24;
+        }
+
+        String text = plugin.getLanguageManager().get(viewer, "message.network." + key);
+        return (text == null ? "" : text).replace("%amount%", String.valueOf(amount));
     }
 
     private interface Writer {

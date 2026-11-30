@@ -28,6 +28,44 @@ message:
   teleport-failure: "Teleport failed, teleport location is unsafe."
   teleport-disabled: "Grave teleportation is disabled."
   teleport-cancelled: "Teleport cancelled due to movement."
+  # Velocity/BungeeCord network (/graves network and teleports to graves on other servers).
+  # %server% is the server name on the proxy. Messages sent by the proxy itself are in the proxy's config.yml.
+  # Leave a message empty ("") to not send it.
+  network:
+    # Boss bar during the countdown before teleporting. %seconds% = seconds left.
+    teleport-waiting: "&7Teleporting to your grave on &f%server% &7in &f%seconds%s&7..."
+    disabled: "&cProxy support is disabled, or settings.integration.proxy.key is not set (see console)."
+    players-only: "Only players can use the network command."
+    no-response: "&cNo GravesX proxy responded. Is GravesX installed on your Velocity/BungeeCord proxy?"
+    usage-list: "&c/graves network list {server}"
+    usage-teleport: "&c/graves network tp {server} {grave-uuid} &7(use the [Teleport] buttons in /graves network list {server})"
+    invalid-uuid: "&cThat is not a valid grave UUID."
+    help-overview: "&c/graves network &8- &rGrave counts per server"
+    help-list: "&c/graves network list {server} &8- &rGraves on a server"
+    help-teleport: "&c/graves network tp {server} {grave-uuid} &8- &rTeleport to a grave on another server"
+    # Teleport arrival on the grave's server.
+    grave-gone: "&cThat grave no longer exists on this server."
+    location-unavailable: "Grave location is unavailable."
+    teleport-failed: "Teleport failed."
+    # /graves network overview. Lines without the prefix.
+    header: "&cGraves across the network"
+    no-servers: "&7No GravesX servers are available."
+    server: "&f%server% &8- "
+    not-detected: "&7GravesX not detected"
+    count-none: "&70 graves"
+    count-one: "&c1 &7grave"
+    count-many: "&c%count% &7graves"
+    you-are-here: " &8(you are here)"
+    button-list: " &e[List]"
+    # /graves network list {server}. %world% %x% %y% %z% %age%
+    detail-header: "&cGraves on &f%server%&c:"
+    detail-none: "&7None."
+    grave: "&8- &f%world% &7%x%, %y%, %z% &8(%age%)"
+    button-teleport: " &a[Teleport]"
+    # How old a grave is (also %age% in the grave list GUI). %amount% = the number.
+    age-minutes: "%amount%m ago"
+    age-hours: "%amount%h ago"
+    age-days: "%amount%d ago"
   build-denied: "A grave was not created because you don't have permission to build where you died."
   distance-virtual: "You are too far away to virtually open this grave."
   permission-denied: "Permission denied."

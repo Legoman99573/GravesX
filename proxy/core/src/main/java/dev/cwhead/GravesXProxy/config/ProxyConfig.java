@@ -8,9 +8,16 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
+import java.util.function.Consumer;
 
 public final class ProxyConfig {
+    /**
+     * Version of the bundled proxy-config.yml. Bump it whenever settings are added so existing configs get them.
+     */
+    public static final int CURRENT_VERSION = 1;
+
     private static final Map<String, String> DEFAULT_MESSAGES = new LinkedHashMap<>();
 
     static {
@@ -19,7 +26,7 @@ public final class ProxyConfig {
         DEFAULT_MESSAGES.put("excluded-server", "&cGraves are not available on &f%server%&c.");
         DEFAULT_MESSAGES.put("not-installed", "&cGravesX was not detected on &f%server%&c.");
         DEFAULT_MESSAGES.put("no-graves", "&cYou have no graves on &f%server%&c.");
-        DEFAULT_MESSAGES.put("bad-index", "&cYou only have &f%count% &cgrave(s) on &f%server%&c.");
+        DEFAULT_MESSAGES.put("grave-gone", "&cThat grave no longer exists on &f%server%&c.");
         DEFAULT_MESSAGES.put("teleporting", "&7Sending you to your grave on &f%server%&7...");
         DEFAULT_MESSAGES.put("connect-failed", "&cCould not connect you to &f%server%&c.");
     }
@@ -32,8 +39,17 @@ public final class ProxyConfig {
     private long postConnectDelayMillis = 1_000L;
     private final Map<String, String> messages = new HashMap<>(DEFAULT_MESSAGES);
 
-    @SuppressWarnings("unchecked")
     public static ProxyConfig load(Path dataDir) throws IOException {
+        return load(dataDir, message -> { });
+    }
+
+    /**
+     * Loads config.yml, first updating it to {@link #CURRENT_VERSION} when it is older.
+     *
+     * @param info receives a line when the file was updated
+     */
+    @SuppressWarnings("unchecked")
+    public static ProxyConfig load(Path dataDir, Consumer<String> info) throws IOException {
         Files.createDirectories(dataDir);
         Path file = dataDir.resolve("config.yml");
 
@@ -56,8 +72,19 @@ public final class ProxyConfig {
             root = new Yaml().load(reader);
         }
 
-        if (!(root instanceof Map<?, ?> map)) {
+        if (!(root instanceof Map<?, ?> loaded)) {
             return cfg;
+        }
+
+        Map<?, ?> map = loaded;
+        int version = map.get("config-version") instanceof Number n ? n.intValue() : 0;
+        if (version < CURRENT_VERSION) {
+            Map<?, ?> updated = update(file, map, version);
+            if (updated != null) {
+                map = updated;
+                info.accept("Updated config.yml from version " + version + " to " + CURRENT_VERSION
+                        + " (backup: config.yml.v" + version + ".bak).");
+            }
         }
 
         if (map.get("minimessage") instanceof Boolean b)
@@ -116,6 +143,29 @@ public final class ProxyConfig {
             }
         }
         return cfg;
+    }
+
+    /**
+     * Backs up config.yml and rewrites it from the bundled template with the admin's values.
+     *
+     * @return the updated config, or null if the template is missing or the merge did not produce valid YAML
+     */
+    private static Map<?, ?> update(Path file, Map<?, ?> user, int version) throws IOException {
+        String template;
+        try (InputStream in = ProxyConfig.class.getResourceAsStream("/proxy-config.yml")) {
+            if (in == null)
+                return null;
+            template = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        String merged = ProxyConfigUpdater.merge(template, user, CURRENT_VERSION);
+        Object check = new Yaml().load(merged);
+        if (!(check instanceof Map<?, ?> mergedMap))
+            return null;
+
+        Files.copy(file, file.resolveSibling("config.yml.v" + version + ".bak"), StandardCopyOption.REPLACE_EXISTING);
+        Files.writeString(file, merged, StandardCharsets.UTF_8);
+        return mergedMap;
     }
 
     public DatabaseConfig database() { return database; }

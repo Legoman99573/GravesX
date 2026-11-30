@@ -2,7 +2,9 @@ package dev.cwhead.GravesXProxy;
 
 import dev.cwhead.GravesXProxy.protocol.Protocol.GraveSummary;
 import dev.cwhead.GravesXProxy.command.ProxyAdminCommand;
+import dev.cwhead.GravesXCommon.network.SecureChannel;
 import dev.cwhead.GravesXProxy.config.DatabaseConfig;
+import dev.cwhead.GravesXProxy.config.KeyFile;
 import dev.cwhead.GravesXProxy.config.ProxyConfig;
 import dev.cwhead.GravesXProxy.library.ProxyLibraries;
 import dev.cwhead.GravesXProxy.manager.ServerRegistry;
@@ -30,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Platform-independent proxy logic: server registry, grave tracking, cross-server teleports.
  */
 public final class ProxyCore {
-    private record Pending(String server, UUID grave, long expiresAt) {}
+    private record Pending(String server, UUID grave, String origin, long expiresAt) {}
 
     private interface StoreTask {
         void run() throws Exception;
@@ -59,6 +61,29 @@ public final class ProxyCore {
     private volatile ProxyConfig config;
     private volatile GraveStore store;
     private volatile DatabaseConfig storeConfig;
+    /**
+     * Signs/verifies every GravesX message. Null when proxy-key.txt could not be loaded: then nothing is sent
+     * or accepted.
+     */
+    private volatile SecureChannel channel;
+    private volatile String keyFingerprint;
+    private final Map<String, Long> lastRejectWarning = new ConcurrentHashMap<>();
+
+    /**
+     * Random per proxy start. Servers that see a new id send a full sync, so it does not matter whether the
+     * proxy or a server started first.
+     */
+    private final long sessionId = new java.security.SecureRandom().nextLong();
+
+    /**
+     * A full sync in progress from one server: its id and the owners received so far.
+     */
+    private record SyncState(long id, Set<UUID> owners) {}
+
+    /**
+     * Lower-case server name -> full sync in progress.
+     */
+    private final Map<String, SyncState> syncs = new ConcurrentHashMap<>();
 
     public ProxyCore(ProxyPlatform platform, Path dataDir, ProxyLibraries libraries) {
         this.platform = platform;
@@ -72,14 +97,57 @@ public final class ProxyCore {
 
     public void reload() {
         try {
-            config = ProxyConfig.load(dataDir);
+            config = ProxyConfig.load(dataDir, platform::info);
         } catch (IOException e) {
             platform.warn("Could not load config.yml, using defaults: " + e.getMessage());
             if (config == null) {
                 config = new ProxyConfig();
             }
         }
+        loadKey();
         openStore();
+    }
+
+    /**
+     * Loads proxy-key.txt (generating it on first start). The key is never logged, only its fingerprint.
+     */
+    private void loadKey() {
+        try {
+            KeyFile.Result result = KeyFile.loadOrCreate(dataDir);
+            String fingerprint = result.key().fingerprint();
+
+            if (result.generated()) {
+                platform.info("Generated a new network key in " + KeyFile.FILE_NAME + " (fingerprint " + fingerprint
+                        + "). Copy it into settings.integration.proxy.key on every backend server.");
+            } else if (!fingerprint.equals(keyFingerprint)) {
+                platform.info("Network key loaded (fingerprint " + fingerprint + ").");
+            }
+
+            if (!fingerprint.equals(keyFingerprint)) {
+                channel = new SecureChannel(result.key());
+                keyFingerprint = fingerprint;
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            channel = null;
+            keyFingerprint = null;
+            platform.warn("GravesX network messages are DISABLED: could not load " + KeyFile.FILE_NAME + " (" + e.getMessage()
+                    + "). Fix or delete the file and run /gravesproxy reload.");
+        }
+    }
+
+    /**
+     * Signs a message for the backend the player is on.
+     */
+    private void sendToBackend(UUID player, byte[] body) {
+        SecureChannel ch = channel;
+        if (ch == null)
+            return;
+
+        platform.sendToBackend(player, ch.seal(SecureChannel.Direction.TO_SERVER, player, body));
+    }
+
+    public String keyFingerprint() {
+        return keyFingerprint;
     }
 
     /**
@@ -170,7 +238,7 @@ public final class ProxyCore {
      */
     public void onPlayerConnected(UUID player, String server) {
         if (!isExcluded(server)) {
-            platform.runLater(() -> platform.sendToBackend(player, simple(Protocol.QUERY, out -> out.writeInt(Protocol.VERSION))), config.postConnectDelayMillis());
+            platform.runLater(() -> sendToBackend(player, queryPacket(server)), config.postConnectDelayMillis());
         }
 
         Pending p = pending.get(player);
@@ -178,7 +246,7 @@ public final class ProxyCore {
             pending.remove(player);
 
             if (System.currentTimeMillis() <= p.expiresAt()) {
-                platform.runLater(() -> platform.sendToBackend(player, executePacket(player, p.grave())), config.postConnectDelayMillis());
+                platform.runLater(() -> sendToBackend(player, executePacket(player, p.grave(), p.origin())), config.postConnectDelayMillis());
             }
         }
     }
@@ -193,7 +261,26 @@ public final class ProxyCore {
      * @param server  name of the backend that sent it (as registered on the proxy)
      * @param carrier the player whose connection carried the message
      */
-    public void handleBackend(String server, UUID carrier, byte[] data) {
+    public void handleBackend(String server, UUID carrier, byte[] envelope) {
+        SecureChannel ch = channel;
+        if (ch == null)
+            return;
+
+        byte[] data;
+        try {
+            data = ch.open(SecureChannel.Direction.TO_PROXY, carrier, envelope);
+        } catch (SecurityException e) {
+            long now = System.currentTimeMillis();
+            Long last = lastRejectWarning.get(server);
+            if (last == null || now - last > 60_000L) {
+                lastRejectWarning.put(server, now);
+                platform.warn("Rejected a GravesX message from '" + server + "': " + e.getMessage()
+                        + ". Make sure settings.integration.proxy.key on that server matches " + KeyFile.FILE_NAME
+                        + " (fingerprint " + keyFingerprint + ").");
+            }
+            return;
+        }
+
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
             byte op = in.readByte();
             switch (op) {
@@ -216,9 +303,26 @@ public final class ProxyCore {
 
                 case Protocol.GRAVES_UPDATE -> handleGravesUpdate(server, in);
 
-                case Protocol.TELEPORT_REQUEST -> handleTeleportRequest(carrier, in.readUTF(), in.readInt());
-
                 case Protocol.NETWORK_REQUEST -> handleNetworkRequest(carrier, in.readUTF());
+
+                case Protocol.NETWORK_LIST_REQUEST -> handleNetworkListRequest(carrier);
+
+                case Protocol.TELEPORT_GRAVE_REQUEST -> handleTeleportGraveRequest(carrier, in.readUTF(), Protocol.readUuid(in));
+
+                case Protocol.RETURN_REQUEST -> handleReturnRequest(carrier, in.readUTF());
+
+                case Protocol.PING -> {
+                    if (!isExcluded(server)) sendToBackend(carrier, queryPacket(server));
+                }
+
+                case Protocol.SYNC_BEGIN -> {
+                    long id = in.readLong();
+                    if (!isExcluded(server)) {
+                        syncs.put(server.toLowerCase(Locale.ROOT), new SyncState(id, ConcurrentHashMap.newKeySet()));
+                    }
+                }
+
+                case Protocol.SYNC_END -> handleSyncEnd(server, carrier, in.readLong(), in.readInt());
 
                 default -> { }
             }
@@ -244,6 +348,11 @@ public final class ProxyCore {
 
         if (registry.markInstalled(server)) {
             queueSave();
+        }
+
+        SyncState sync = syncs.get(server.toLowerCase(Locale.ROOT));
+        if (sync != null) {
+            sync.owners().add(owner);
         }
 
         async("saving graves of " + owner + " on " + server, () -> store.replaceOwner(server, owner, list));
@@ -284,12 +393,92 @@ public final class ProxyCore {
                 g.write(out);
             }
 
-            platform.sendToBackend(player, bytes.toByteArray());
+            sendToBackend(player, bytes.toByteArray());
         });
     }
 
-    private void handleTeleportRequest(UUID player, String requested, int index) {
-        platform.sendToBackend(player, simple(Protocol.ACK, out -> { }));
+    /**
+     * End of a full sync: drop graves of owners the server no longer reported, then confirm to the server.
+     * An incomplete sync (fewer owners than announced, e.g. the carrier left mid-sync) is not confirmed,
+     * so the server sends it again.
+     */
+    private void handleSyncEnd(String server, UUID carrier, long id, int expectedOwners) {
+        String key = server.toLowerCase(Locale.ROOT);
+        SyncState sync = syncs.get(key);
+        if (sync == null || sync.id() != id)
+            return;
+        syncs.remove(key, sync);
+
+        Set<UUID> owners = Set.copyOf(sync.owners());
+        if (owners.size() < expectedOwners) {
+            platform.warn("Incomplete grave sync from '" + server + "' (" + owners.size() + " of " + expectedOwners
+                    + " players); the server will retry.");
+            return;
+        }
+
+        async("pruning graves on " + server, () -> store.retainOwners(server, owners));
+        queueSave();
+        platform.info("Full grave sync from '" + server + "': " + expectedOwners + " player(s) with graves.");
+        sendToBackend(carrier, simple(Protocol.SYNC_COMPLETE, out -> out.writeLong(id)));
+    }
+
+    private byte[] queryPacket(String server) {
+        return simple(Protocol.QUERY, out -> {
+            out.writeInt(Protocol.VERSION);
+            out.writeUTF(server);
+            out.writeLong(sessionId);
+        });
+    }
+
+    /**
+     * Every grave the player has on other GravesX servers, for the backend's /graves list GUI.
+     * The player's current server is left out because the backend already shows its own graves.
+     */
+    private void handleNetworkListRequest(UUID player) {
+        String current = platform.currentServer(player);
+
+        List<String> shown = new ArrayList<>();
+        for (String s : platform.serverNames()) {
+            if (isVisible(s) && registry.isInstalled(s) && !s.equalsIgnoreCase(current)) shown.add(s);
+        }
+        shown.sort(String.CASE_INSENSITIVE_ORDER);
+
+        async("listing network graves of " + player, () -> {
+            Map<String, Integer> counts = store.counts(player);
+
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            DataOutputStream out = new DataOutputStream(bytes);
+            out.writeByte(Protocol.NETWORK_LIST_RESPONSE);
+
+            List<String> withGraves = new ArrayList<>();
+            for (String s : shown) {
+                if (counts.getOrDefault(s.toLowerCase(Locale.ROOT), 0) > 0) withGraves.add(s);
+            }
+
+            out.writeInt(withGraves.size());
+            for (String s : withGraves) {
+                List<GraveSummary> graves = store.graves(player, s, DETAIL_LIMIT);
+                out.writeUTF(s);
+                out.writeInt(counts.getOrDefault(s.toLowerCase(Locale.ROOT), 0));
+                out.writeInt(graves.size());
+                for (GraveSummary g : graves) {
+                    g.write(out);
+                }
+            }
+
+            sendToBackend(player, bytes.toByteArray());
+        });
+    }
+
+    /**
+     * Picks the grave to teleport to from the player's newest-first graves on the target server.
+     * Returns null after messaging the player when there is nothing to teleport to.
+     */
+    /**
+     * Teleports the player to one of their graves, identified by its UUID, on the requested server.
+     */
+    private void handleTeleportGraveRequest(UUID player, String requested, UUID graveId) {
+        sendToBackend(player, simple(Protocol.ACK, out -> { }));
 
         String target = resolveServer(requested);
         if (target == null) {
@@ -314,22 +503,20 @@ public final class ProxyCore {
                 return;
             }
 
-            UUID grave = Protocol.LATEST;
-            if (index > 0) {
-                if (index > graves.size()) {
-                    platform.message(player, config.message("bad-index", "server", target, "count", String.valueOf(graves.size())));
-                    return;
-                }
-                grave = graves.get(index - 1).id();
+            if (graves.stream().noneMatch(g -> g.id().equals(graveId))) {
+                platform.message(player, config.message("grave-gone", "server", target));
+                return;
             }
+            UUID grave = graveId;
 
             String current = platform.currentServer(player);
             if (current != null && current.equalsIgnoreCase(target)) {
-                platform.sendToBackend(player, executePacket(player, grave));
+                sendToBackend(player, executePacket(player, grave, current));
                 return;
             }
 
-            pending.put(player, new Pending(target, grave, System.currentTimeMillis() + config.teleportTimeoutMillis()));
+            pending.put(player, new Pending(target, grave, current == null ? "" : current,
+                    System.currentTimeMillis() + config.teleportTimeoutMillis()));
             platform.message(player, config.message("teleporting", "server", target));
             platform.connect(player, target, ok -> {
                 if (!ok) {
@@ -337,6 +524,26 @@ public final class ProxyCore {
                     platform.message(player, config.message("connect-failed", "server", target));
                 }
             });
+        });
+    }
+
+    /**
+     * The destination cancelled a network teleport (GraveNetworkTeleportEvent / GraveNetworkPostTeleportEvent):
+     * send the player back to the server the teleport started on.
+     */
+    private void handleReturnRequest(UUID player, String requested) {
+        String target = resolveServer(requested);
+        if (target == null || isExcluded(target))
+            return;
+
+        String current = platform.currentServer(player);
+        if (current != null && current.equalsIgnoreCase(target))
+            return;
+
+        platform.connect(player, target, ok -> {
+            if (!ok) {
+                platform.message(player, config.message("connect-failed", "server", target));
+            }
         });
     }
 
@@ -386,10 +593,11 @@ public final class ProxyCore {
         }
     }
 
-    private static byte[] executePacket(UUID player, UUID grave) {
+    private static byte[] executePacket(UUID player, UUID grave, String origin) {
         return simple(Protocol.TELEPORT_EXECUTE, out -> {
             Protocol.writeUuid(out, player);
             Protocol.writeUuid(out, grave);
+            out.writeUTF(origin);
         });
     }
 

@@ -1,6 +1,10 @@
 # GravesX proxy configuration (Velocity / BungeeCord)
 # The same GravesX jar is installed on the proxy and on the backend servers.
 
+# Config version, you should never manually change this. Newer versions add their settings automatically
+# and keep a backup of the old file as config.yml.v<old version>.bak.
+config-version: 1
+
 # Global network database. Graves are stored per server (+ world), so worlds with the same name on different
 # servers never clash, and counts are updated whenever a server reports that a grave was created or removed.
 # Only MYSQL, MARIADB, POSTGRESQL and MSSQL are supported.
@@ -48,6 +52,6 @@ messages:
   excluded-server: "&cGraves are not available on &f%server%&c."
   not-installed: "&cGravesX was not detected on &f%server%&c."
   no-graves: "&cYou have no graves on &f%server%&c."
-  bad-index: "&cYou only have &f%count% &cgrave(s) on &f%server%&c."
+  grave-gone: "&cThat grave no longer exists on &f%server%&c."
   teleporting: "&7Sending you to your grave on &f%server%&7..."
   connect-failed: "&cCould not connect you to &f%server%&c."

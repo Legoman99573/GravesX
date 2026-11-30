@@ -1045,6 +1045,24 @@ settings:
             empty: "You don't have any graves."
             lore:
               - "&7Created %time_lived_formatted% &7ago"
+            # Graves on other servers of your Velocity/BungeeCord network, listed after this server's graves.
+            # Only shown when settings.integration.proxy is enabled, a GravesX proxy has been detected and the
+            # player has graves.network. Clicking one teleports there (needs graves.network.teleport).
+            # Placeholders: %owner_name% %server% %grave_uuid% %world% %x% %y% %z% %age%
+            network:
+              enabled: true
+              material: ENDER_PEARL
+              name: "%owner_name%'s Grave &7(%server%)"
+              glow: false
+              model-data: -1
+              lore:
+                - "Server: &f%server%"
+                - "Location: &f%world%, %x%x, %y%y, %z%z"
+                - "Created &f%age%"
+              # Added below the lore for players who can teleport to it.
+              teleport-lore:
+                - ""
+                - "&aClick to teleport"
 
           grave:
             slot:

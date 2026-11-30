@@ -8,6 +8,8 @@ import com.ranull.graves.inventory.GraveMenu;
 import com.ranull.graves.type.Grave;
 import com.ranull.graves.util.InventoryUtil;
 import com.ranull.graves.util.StringUtil;
+import dev.cwhead.GravesX.proxy.NetworkGrave;
+import dev.cwhead.GravesX.proxy.ProxyBridge;
 import org.bukkit.Location;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Entity;
@@ -17,6 +19,7 @@ import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.InventoryView;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -24,6 +27,8 @@ import java.util.UUID;
  * The GUIManager class is responsible for managing the graphical user interfaces related to graves.
  */
 public class GUIManager {
+    private static final int MAX_LIST_SIZE = 54;
+
     private final Graves plugin;
 
     /**
@@ -87,7 +92,7 @@ public class GUIManager {
                     Inventory topInventory = CompatibilityInventoryView.getTopInventory(openInventory);
 
                     if (topInventory.getHolder() instanceof GraveList graveList) {
-                        setGraveListItems(topInventory, graveList.getUUID());
+                        setGraveListItems(topInventory, graveList);
                     } else if (topInventory.getHolder() instanceof GraveMenu graveMenu) {
                         setGraveMenuItems(topInventory, graveMenu.getGrave());
                     }
@@ -134,7 +139,7 @@ public class GUIManager {
                     InventoryHolder holder = topInventory.getHolder();
 
                     if (holder instanceof GraveList graveList) {
-                        setGraveListItems(topInventory, graveList.getUUID());
+                        setGraveListItems(topInventory, graveList);
                     } else if (holder instanceof GraveMenu graveMenu) {
                         setGraveMenuItems(topInventory, graveMenu.getGrave());
                     }
@@ -156,48 +161,72 @@ public class GUIManager {
      * @param sound  Whether to play a sound.
      */
     public void openGraveList(Entity entity, UUID uuid, boolean sound) {
-        if (entity instanceof Player player) {
-            List<String> permissionList = plugin.getPermissionList(player);
-            List<Grave> playerGraveList = plugin.getGraveManager().getGraveList(uuid);
+        if (!(entity instanceof Player player))
+            return;
 
-            if (!playerGraveList.isEmpty()) {
-                GraveList graveList = new GraveList(uuid, playerGraveList);
-                Inventory inventory;
+        // A player's own list also shows their graves on the rest of the proxy network, when there is one.
+        ProxyBridge bridge = plugin.getProxyBridge();
+        if (bridge != null && player.getUniqueId().equals(uuid) && bridge.isNetworkListAvailable(player)) {
+            bridge.requestNetworkList(player, networkGraves -> openGraveList(player, uuid, sound, networkGraves));
+            return;
+        }
 
-                if (plugin.getIntegrationManager().hasMiniMessage()) {
-                    String guiTitle = StringUtil.parseString(
-                            plugin.getConfigManager().getConfigSection("gui.menu.list.title", player, permissionList)
-                                    .getString("gui.menu.list.title", "Graves Main Menu"),
-                            player, plugin
-                    );
-                    String guiNew = MiniMessage.convertLegacyToMiniMessage(guiTitle);
-                    inventory = plugin.getServer().createInventory(
-                            graveList,
-                            InventoryUtil.getInventorySize(playerGraveList.size()),
-                            MiniMessage.parseString(guiNew)
-                    );
-                } else {
-                    inventory = plugin.getServer().createInventory(
-                            graveList,
-                            InventoryUtil.getInventorySize(playerGraveList.size()),
-                            StringUtil.parseString(
-                                    plugin.getConfigManager().getConfigSection("gui.menu.list.title", player, permissionList)
-                                            .getString("gui.menu.list.title", "Graves Main Menu"),
-                                    player, plugin
-                            )
-                    );
-                }
+        openGraveList(player, uuid, sound, Collections.emptyList());
+    }
 
-                setGraveListItems(inventory, playerGraveList);
-                graveList.setInventory(inventory);
-                player.openInventory(graveList.getInventory());
+    /**
+     * Opens the grave list for a player, with the given graves from other servers after the local ones.
+     *
+     * @param player        The player to open the grave list for.
+     * @param uuid          The owner of the graves.
+     * @param sound         Whether to play a sound.
+     * @param networkGraves Graves on other servers of the proxy network (may be empty).
+     */
+    public void openGraveList(Player player, UUID uuid, boolean sound, List<NetworkGrave> networkGraves) {
+        List<String> permissionList = plugin.getPermissionList(player);
+        List<Grave> playerGraveList = plugin.getGraveManager().getGraveList(uuid);
 
-                if (sound) {
-                    plugin.getEntityManager().playPlayerSound("sound.menu-open", player, permissionList);
-                }
+        int room = Math.max(0, MAX_LIST_SIZE - playerGraveList.size());
+        List<NetworkGrave> shownNetwork = networkGraves.size() > room ? networkGraves.subList(0, room) : networkGraves;
+
+        if (!playerGraveList.isEmpty() || !shownNetwork.isEmpty()) {
+            GraveList graveList = new GraveList(uuid, playerGraveList, shownNetwork);
+            int size = InventoryUtil.getInventorySize(playerGraveList.size() + shownNetwork.size());
+            Inventory inventory;
+
+            if (plugin.getIntegrationManager().hasMiniMessage()) {
+                String guiTitle = StringUtil.parseString(
+                        plugin.getConfigManager().getConfigSection("gui.menu.list.title", player, permissionList)
+                                .getString("gui.menu.list.title", "Graves Main Menu"),
+                        player, plugin
+                );
+                String guiNew = MiniMessage.convertLegacyToMiniMessage(guiTitle);
+                inventory = plugin.getServer().createInventory(
+                        graveList,
+                        size,
+                        MiniMessage.parseString(guiNew)
+                );
             } else {
-                plugin.getEntityManager().sendMessage("message.empty", player, permissionList);
+                inventory = plugin.getServer().createInventory(
+                        graveList,
+                        size,
+                        StringUtil.parseString(
+                                plugin.getConfigManager().getConfigSection("gui.menu.list.title", player, permissionList)
+                                        .getString("gui.menu.list.title", "Graves Main Menu"),
+                                player, plugin
+                        )
+                );
             }
+
+            graveList.setInventory(inventory);
+            setGraveListItems(inventory, graveList);
+            player.openInventory(graveList.getInventory());
+
+            if (sound) {
+                plugin.getEntityManager().playPlayerSound("sound.menu-open", player, permissionList);
+            }
+        } else {
+            plugin.getEntityManager().sendMessage("message.empty", player, permissionList);
         }
     }
 
@@ -224,6 +253,31 @@ public class GUIManager {
         for (Grave grave : graveList) {
             inventory.addItem(plugin.getItemStackManager().createGraveListItemStack(count, grave));
             count++;
+        }
+    }
+
+    /**
+     * Refills a grave list inventory from its holder: the owner's current local graves, then any graves on
+     * other servers. The holder's local list is updated too, so slot lookups match what is shown.
+     *
+     * @param inventory The inventory to set the items in.
+     * @param graveList The holder of the inventory.
+     */
+    public void setGraveListItems(Inventory inventory, GraveList graveList) {
+        List<Grave> local = plugin.getGraveManager().getGraveList(graveList.getUUID());
+        graveList.setGraveList(local);
+        setGraveListItems(inventory, local);
+
+        List<NetworkGrave> network = graveList.getNetworkGraveList();
+        if (network.isEmpty())
+            return;
+
+        Player viewer = plugin.getServer().getPlayer(graveList.getUUID());
+        boolean canTeleport = viewer != null
+                && plugin.getPermissionManager().hasGrantedPermission("graves.network.teleport", viewer);
+
+        for (NetworkGrave grave : network) {
+            inventory.addItem(plugin.getItemStackManager().createNetworkGraveListItemStack(grave, viewer, canTeleport));
         }
     }
 

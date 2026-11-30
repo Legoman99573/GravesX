@@ -4,6 +4,8 @@ import com.ranull.graves.Graves;
 import com.ranull.graves.integration.MiniMessage;
 import com.ranull.graves.type.Grave;
 import com.ranull.graves.util.StringUtil;
+import dev.cwhead.GravesX.proxy.NetworkGrave;
+import dev.cwhead.GravesX.proxy.ProxyBridge;
 import dev.cwhead.GravesX.util.CustomModelDataUtil;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
@@ -11,6 +13,7 @@ import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BookMeta;
@@ -307,6 +310,71 @@ public class ItemStackManager extends EntityDataManager {
         itemStack.setItemMeta(itemMeta);
 
         return itemStack;
+    }
+
+    /**
+     * Creates the grave list item for a grave on another server of the proxy network.
+     * Uses gui.menu.list.network.* with built-in defaults, so configs without that section still work.
+     *
+     * @param grave       The network grave.
+     * @param viewer      The player viewing the list (for placeholders), may be null.
+     * @param canTeleport Whether to add the click-to-teleport lore.
+     * @return The created ItemStack.
+     */
+    public ItemStack createNetworkGraveListItemStack(NetworkGrave grave, Player viewer, boolean canTeleport) {
+        String base = "gui.menu.list.network.";
+        Material material = Material.matchMaterial(plugin.getConfig().getString(base + "material", "ENDER_PEARL"));
+        ItemStack itemStack = new ItemStack(material != null ? material : Material.ENDER_PEARL);
+
+        ItemMeta itemMeta = itemStack.getItemMeta();
+        if (itemMeta == null) return itemStack;
+
+        itemMeta.setDisplayName(formatNetworkLine("&f" + plugin.getConfig().getString(base + "name",
+                "%owner_name%'s Grave &7(%server%)"), grave, viewer));
+
+        List<String> lore = plugin.getConfig().isList(base + "lore")
+                ? plugin.getConfig().getStringList(base + "lore")
+                : List.of("Server: &f%server%", "Location: &f%world%, %x%x, %y%y, %z%z", "Created &f%age%");
+        List<String> loreList = new ArrayList<>();
+        for (String line : lore) {
+            loreList.add(formatNetworkLine("&7" + line, grave, viewer));
+        }
+
+        if (canTeleport) {
+            List<String> teleportLore = plugin.getConfig().isList(base + "teleport-lore")
+                    ? plugin.getConfig().getStringList(base + "teleport-lore")
+                    : List.of("", "&aClick to teleport");
+            for (String line : teleportLore) {
+                loreList.add(formatNetworkLine("&7" + line, grave, viewer));
+            }
+        }
+
+        if (plugin.getConfig().getBoolean(base + "glow", false)) {
+            itemMeta.addEnchant(plugin.getVersionManager().getEnchantmentForVersion("DURABILITY"), 1, true);
+            itemMeta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
+        }
+
+        CustomModelDataUtil.applyCustomModelData(itemMeta, plugin.getConfig().getInt(base + "model-data", -1));
+
+        itemMeta.setLore(loreList);
+        itemStack.setItemMeta(itemMeta);
+
+        return itemStack;
+    }
+
+    private String formatNetworkLine(String line, NetworkGrave grave, Player viewer) {
+        String replaced = line
+                .replace("%grave_uuid%", grave.id().toString())
+                .replace("%server%", grave.server())
+                .replace("%world%", grave.world())
+                .replace("%x%", String.valueOf(Math.round(grave.x())))
+                .replace("%y%", String.valueOf(Math.round(grave.y())))
+                .replace("%z%", String.valueOf(Math.round(grave.z())))
+                .replace("%age%", ProxyBridge.age(plugin, viewer, System.currentTimeMillis() - grave.created()))
+                .replace("%owner_name%", viewer != null ? viewer.getName() : "");
+
+        String parsed = viewer != null ? StringUtil.parseString(replaced, viewer, plugin) : StringUtil.parseString(replaced, plugin);
+        return plugin.getIntegrationManager().hasMiniMessage() ? MiniMessage.parseString(parsed) : parsed;
     }
 
     /**

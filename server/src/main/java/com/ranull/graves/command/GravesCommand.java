@@ -155,7 +155,7 @@ public class GravesCommand implements CommandExecutor, TabCompleter {
                     && plugin.getPermissionManager().hasGrantedPermission("graves.network", player.getPlayer())) {
                 sender.sendMessage(ChatColor.RED + "/graves network " + ChatColor.DARK_GRAY + "-" + ChatColor.RESET + " Grave counts per server");
                 if (plugin.getPermissionManager().hasGrantedPermission("graves.network.teleport", player.getPlayer())) {
-                    sender.sendMessage(ChatColor.RED + "/graves network tp {server} [number] " + ChatColor.DARK_GRAY + "-" + ChatColor.RESET + " Teleport to a grave on another server");
+                    sender.sendMessage(ChatColor.RED + "/graves network tp {server} {grave-uuid} " + ChatColor.DARK_GRAY + "-" + ChatColor.RESET + " Teleport to a grave on another server");
                 }
             }
 
