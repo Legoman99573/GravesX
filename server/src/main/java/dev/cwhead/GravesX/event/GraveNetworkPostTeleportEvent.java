@@ -65,11 +65,21 @@ public class GraveNetworkPostTeleportEvent extends GraveNetworkEvent {
         return to.clone();
     }
 
+    /**
+     * Gets the handlers listening to this event.
+     *
+     * @return the handler list
+     */
     @Override
     public @NotNull HandlerList getHandlers() {
         return HANDLERS;
     }
 
+    /**
+     * Gets the handlers listening to this event type.
+     *
+     * @return the handler list
+     */
     public static @NotNull HandlerList getHandlerList() {
         return HANDLERS;
     }

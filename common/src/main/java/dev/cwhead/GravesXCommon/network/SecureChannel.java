@@ -25,11 +25,22 @@ public final class SecureChannel {
      * Which way a message travels. Part of the MAC so messages cannot be reflected.
      */
     public enum Direction {
+        /**
+         * Server to proxy.
+         */
         TO_PROXY((byte) 1),
+        /**
+         * Proxy to server.
+         */
         TO_SERVER((byte) 2);
 
         private final byte id;
 
+        /**
+         * Creates a direction.
+         *
+         * @param id the direction's byte in the MAC
+         */
         Direction(byte id) {
             this.id = id;
         }
@@ -51,12 +62,22 @@ public final class SecureChannel {
     private final SecretKeySpec macKey;
     private final Map<Long, Long> seenNonces = new ConcurrentHashMap<>();
 
+    /**
+     * Creates a channel that signs and verifies messages.
+     *
+     * @param key the network key shared by the proxy and its servers
+     */
     public SecureChannel(NetworkKey key) {
         this.macKey = new SecretKeySpec(key.secret(), "HmacSHA256");
     }
 
     /**
      * Wraps a message body in a signed envelope.
+     *
+     * @param direction which way the message travels
+     * @param carrier UUID of the player whose connection carries the message
+     * @param body the unsigned message (opcode and payload)
+     * @return the signed envelope to send
      */
     public byte[] seal(Direction direction, UUID carrier, byte[] body) {
         long timestamp = System.currentTimeMillis();
@@ -80,6 +101,10 @@ public final class SecureChannel {
     /**
      * Verifies an envelope and returns its body.
      *
+     * @param direction which way the message is expected to travel
+     * @param carrier UUID of the player whose connection carried the message
+     * @param envelope the signed envelope as received
+     * @return the message body (opcode and payload)
      * @throws SecurityException if the message is malformed, too old/new, replayed or not signed with our key
      */
     public byte[] open(Direction direction, UUID carrier, byte[] envelope) {
@@ -121,6 +146,11 @@ public final class SecureChannel {
         return body;
     }
 
+    /**
+     * Removes nonces older than the allowed window once the cache has grown large.
+     *
+     * @param now the current time in epoch milliseconds
+     */
     private void purgeNonces(long now) {
         if (seenNonces.size() < 4096)
             return;
@@ -131,6 +161,16 @@ public final class SecureChannel {
         }
     }
 
+    /**
+     * Computes the HMAC-SHA256 of a message.
+     *
+     * @param direction which way the message travels
+     * @param carrier UUID of the player whose connection carries it
+     * @param timestamp when it was sealed, in epoch milliseconds
+     * @param nonce the random number that makes it unique
+     * @param body the unsigned message
+     * @return the 32-byte MAC
+     */
     private byte[] mac(Direction direction, UUID carrier, long timestamp, long nonce, byte[] body) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");

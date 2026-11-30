@@ -7,15 +7,32 @@ import java.util.List;
 import java.util.Locale;
 
 
+/**
+ * Implements /gravesproxy (status, reload, forget) for both proxy platforms.
+ */
 public final class ProxyAdminCommand {
     private final ProxyCore core;
     private final ProxyPlatform platform;
 
+    /**
+     * Creates the handler for {@code /gravesproxy}.
+     *
+     * @param core the shared proxy logic the subcommands act on
+     * @param platform the proxy platform, used for the server list
+     */
     public ProxyAdminCommand(ProxyCore core, ProxyPlatform platform) {
         this.core = core;
         this.platform = platform;
     }
 
+    /**
+     * Runs {@code /gravesproxy}: {@code reload} reloads the config, {@code forget <server>} drops a server's
+     * detection and graves, anything else shows the status.
+     *
+     * @param admin whether the sender has the {@code gravesx.proxy.admin} permission; others only get an error
+     * @param args the command arguments, without the command name
+     * @return the lines to send to the sender, with {@code &} colour codes
+     */
     public List<String> run(boolean admin, String[] args) {
         List<String> out = new ArrayList<>();
         if (!admin) {
@@ -42,6 +59,12 @@ public final class ProxyAdminCommand {
         return out;
     }
 
+    /**
+     * Adds the status lines: every proxy server with its GravesX state, where graves are stored, the network
+     * key fingerprint and the command usage.
+     *
+     * @param out the list the lines are added to
+     */
     private void status(List<String> out) {
         out.add("&c☠ &8» &cGravesX Proxy &8- &7servers");
         List<String> names = new ArrayList<>(platform.serverNames());
@@ -66,6 +89,12 @@ public final class ProxyAdminCommand {
         out.add("&7/gravesproxy reload | forget <server>");
     }
 
+    /**
+     * Suggests subcommands, and server names after {@code forget}.
+     *
+     * @param args the arguments typed so far
+     * @return the suggestions that start with the last argument
+     */
     public List<String> tabComplete(String[] args) {
         List<String> result = new ArrayList<>();
 

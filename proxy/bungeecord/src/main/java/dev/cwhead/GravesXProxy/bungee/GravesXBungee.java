@@ -17,6 +17,9 @@ import net.md_5.bungee.api.plugin.Plugin;
 public final class GravesXBungee extends Plugin {
     private ProxyCore core;
 
+    /**
+     * Loads libraries and the core, then registers the channel, listener and command.
+     */
     @Override
     public void onEnable() {
         BungeePlatform platform = new BungeePlatform(this, () -> core != null && core.isMiniMessage());
@@ -32,6 +35,9 @@ public final class GravesXBungee extends Plugin {
         getLogger().info("GravesX proxy support enabled.");
     }
 
+    /**
+     * Shuts the core down and unregisters the channel.
+     */
     @Override
     public void onDisable() {
         if (core != null) {

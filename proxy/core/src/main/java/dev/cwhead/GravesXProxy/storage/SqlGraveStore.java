@@ -23,6 +23,12 @@ public final class SqlGraveStore implements GraveStore {
     private final String table;
     private Connection connection;
 
+    /**
+     * Connects to the database and creates the table if it does not exist.
+     *
+     * @param config the database settings
+     * @throws SQLException if the database cannot be reached or the query fails
+     */
     public SqlGraveStore(DatabaseConfig config) throws SQLException {
         this.config = config;
         this.dialect = SqlDialect.parse(config.type());
@@ -39,6 +45,12 @@ public final class SqlGraveStore implements GraveStore {
         }
     }
 
+    /**
+     * Gets the open connection, reconnecting if it is closed or broken.
+     *
+     * @return the connection
+     * @throws SQLException if the database cannot be reached or the query fails
+     */
     private synchronized Connection conn() throws SQLException {
         if (connection != null) {
             try {
@@ -67,6 +79,14 @@ public final class SqlGraveStore implements GraveStore {
         return connection;
     }
 
+    /**
+     * Replaces an owner's graves on one server, in one transaction.
+     *
+     * @param server the server the graves are on
+     * @param owner UUID of the grave owner
+     * @param graves the owner's graves on that server; empty removes them all
+     * @throws SQLException if the database cannot be reached or the query fails
+     */
     @Override
     public synchronized void replaceOwner(String server, UUID owner, List<GraveSummary> graves) throws SQLException {
         Connection c = conn();
@@ -114,6 +134,13 @@ public final class SqlGraveStore implements GraveStore {
         }
     }
 
+    /**
+     * Counts an owner's graves per server.
+     *
+     * @param owner UUID of the grave owner
+     * @return lower-case server name to number of graves
+     * @throws SQLException if the database cannot be reached or the query fails
+     */
     @Override
     public synchronized Map<String, Integer> counts(UUID owner) throws SQLException {
         Map<String, Integer> result = new HashMap<>();
@@ -129,6 +156,15 @@ public final class SqlGraveStore implements GraveStore {
         return result;
     }
 
+    /**
+     * Lists an owner's graves on one server, newest first.
+     *
+     * @param owner UUID of the grave owner
+     * @param server the server name
+     * @param limit the maximum number of graves to return
+     * @return the graves, newest first
+     * @throws SQLException if the database cannot be reached or the query fails
+     */
     @Override
     public synchronized List<GraveSummary> graves(UUID owner, String server, int limit) throws SQLException {
         List<GraveSummary> result = new ArrayList<>();
@@ -145,6 +181,13 @@ public final class SqlGraveStore implements GraveStore {
         return result;
     }
 
+    /**
+     * Deletes a server's graves of every owner not in the full sync, in one transaction.
+     *
+     * @param server the server that sent the full sync
+     * @param owners the owners it reported
+     * @throws SQLException if the database cannot be reached or the query fails
+     */
     @Override
     public synchronized void retainOwners(String server, Set<UUID> owners) throws SQLException {
         List<String> stale = new ArrayList<>();
@@ -186,6 +229,12 @@ public final class SqlGraveStore implements GraveStore {
         }
     }
 
+    /**
+     * Deletes every grave recorded for a server.
+     *
+     * @param server the server name
+     * @throws SQLException if the database cannot be reached or the query fails
+     */
     @Override
     public synchronized void forgetServer(String server) throws SQLException {
         try (PreparedStatement ps = conn().prepareStatement("DELETE FROM " + table + " WHERE server_name = ?")) {
@@ -194,11 +243,17 @@ public final class SqlGraveStore implements GraveStore {
         }
     }
 
+    /**
+     * Closes the database connection.
+     */
     @Override
     public synchronized void close() {
         closeQuietly();
     }
 
+    /**
+     * Closes the connection, ignoring errors.
+     */
     private void closeQuietly() {
         if (connection != null) {
             try {
@@ -210,6 +265,11 @@ public final class SqlGraveStore implements GraveStore {
         }
     }
 
+    /**
+     * Describes this store for {@code /gravesproxy}.
+     *
+     * @return the database type, host and database name
+     */
     @Override
     public String describe() {
         return dialect.name().toLowerCase(Locale.ROOT) + " (" + config.host() + "/" + config.name() + ", table " + table + ")";

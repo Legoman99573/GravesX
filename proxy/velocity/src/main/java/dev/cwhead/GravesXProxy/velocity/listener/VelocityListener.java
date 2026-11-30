@@ -15,10 +15,21 @@ import dev.cwhead.GravesXProxy.velocity.platform.VelocityPlatform;
 public final class VelocityListener {
     private final ProxyCore core;
 
+    /**
+     * Creates the listener.
+     *
+     * @param core the shared proxy logic events are passed to
+     */
     public VelocityListener(ProxyCore core) {
         this.core = core;
     }
 
+    /**
+     * Passes GravesX messages from backend servers to the core. Messages on the GravesX channel are never
+     * forwarded, so players cannot send them to a server.
+     *
+     * @param event the plugin message
+     */
     @Subscribe
     public void onPluginMessage(PluginMessageEvent event) {
         if (!event.getIdentifier().equals(VelocityPlatform.CHANNEL))
@@ -32,6 +43,11 @@ public final class VelocityListener {
         core.handleBackend(connection.getServerInfo().getName(), connection.getPlayer().getUniqueId(), event.getData());
     }
 
+    /**
+     * Tells the core a player finished connecting to a server.
+     *
+     * @param event the completed connection
+     */
     @Subscribe
     public void onPostConnect(ServerPostConnectEvent event) {
         Player player = event.getPlayer();
@@ -39,6 +55,11 @@ public final class VelocityListener {
         player.getCurrentServer().ifPresent(sc -> core.onPlayerConnected(player.getUniqueId(), sc.getServerInfo().getName()));
     }
 
+    /**
+     * Tells the core a player left the proxy.
+     *
+     * @param event the disconnect
+     */
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
         core.onPlayerQuit(event.getPlayer().getUniqueId());

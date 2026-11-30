@@ -18,11 +18,23 @@ public final class MemoryGraveStore implements GraveStore {
     private final Path file;
     private final Map<UUID, Map<String, List<GraveSummary>>> graves = new ConcurrentHashMap<>();
 
+    /**
+     * Creates the store and loads the graves saved in the file.
+     *
+     * @param file the graves.txt file to load from and save to
+     */
     public MemoryGraveStore(Path file) {
         this.file = file;
         load();
     }
 
+    /**
+     * Replaces an owner's graves on one server, in memory.
+     *
+     * @param server the server the graves are on
+     * @param owner UUID of the grave owner
+     * @param list the owner's graves on that server; empty removes them all
+     */
     @Override
     public void replaceOwner(String server, UUID owner, List<GraveSummary> list) {
         String key = server.toLowerCase(Locale.ROOT);
@@ -35,6 +47,12 @@ public final class MemoryGraveStore implements GraveStore {
         }
     }
 
+    /**
+     * Counts an owner's graves per server.
+     *
+     * @param owner UUID of the grave owner
+     * @return lower-case server name to number of graves
+     */
     @Override
     public Map<String, Integer> counts(UUID owner) {
         Map<String, Integer> result = new HashMap<>();
@@ -44,6 +62,14 @@ public final class MemoryGraveStore implements GraveStore {
         return result;
     }
 
+    /**
+     * Lists an owner's graves on one server, newest first.
+     *
+     * @param owner UUID of the grave owner
+     * @param server the server name, any case
+     * @param limit the maximum number of graves to return
+     * @return the graves, newest first
+     */
     @Override
     public List<GraveSummary> graves(UUID owner, String server, int limit) {
         List<GraveSummary> list = graves.getOrDefault(owner, Map.of()).getOrDefault(server.toLowerCase(Locale.ROOT), List.of());
@@ -54,6 +80,12 @@ public final class MemoryGraveStore implements GraveStore {
         return sorted.size() > limit ? sorted.subList(0, limit) : sorted;
     }
 
+    /**
+     * Removes a server's graves of every owner not in the full sync.
+     *
+     * @param server the server that sent the full sync
+     * @param owners the owners it reported
+     */
     @Override
     public void retainOwners(String server, Set<UUID> owners) {
         String key = server.toLowerCase(Locale.ROOT);
@@ -62,12 +94,20 @@ public final class MemoryGraveStore implements GraveStore {
         });
     }
 
+    /**
+     * Removes every grave recorded for a server.
+     *
+     * @param server the server name, any case
+     */
     @Override
     public void forgetServer(String server) {
         String key = server.toLowerCase(Locale.ROOT);
         graves.values().forEach(m -> m.remove(key));
     }
 
+    /**
+     * Writes every grave to graves.txt. Errors are ignored; servers resend their graves.
+     */
     @Override
     public synchronized void save() {
         List<String> lines = new ArrayList<>();
@@ -86,6 +126,9 @@ public final class MemoryGraveStore implements GraveStore {
         }
     }
 
+    /**
+     * Reads graves.txt into memory, skipping bad lines.
+     */
     private void load() {
         if (Files.notExists(file)) return;
         Map<String, List<GraveSummary>> loaded = new HashMap<>();
@@ -111,15 +154,32 @@ public final class MemoryGraveStore implements GraveStore {
         });
     }
 
+    /**
+     * Describes this store for {@code /gravesproxy}.
+     *
+     * @return the description
+     */
     @Override
     public String describe() {
         return "file (graves.txt, per proxy)";
     }
 
+    /**
+     * URL-encodes a value so it can be stored in graves.txt.
+     *
+     * @param s the value
+     * @return the encoded value
+     */
     private static String enc(String s) {
         return URLEncoder.encode(s, StandardCharsets.UTF_8);
     }
 
+    /**
+     * Decodes a value written by {@link #enc}.
+     *
+     * @param s the encoded value
+     * @return the original value
+     */
     private static String dec(String s) {
         return URLDecoder.decode(s, StandardCharsets.UTF_8);
     }

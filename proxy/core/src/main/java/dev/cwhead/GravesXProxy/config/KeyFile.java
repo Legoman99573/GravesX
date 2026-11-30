@@ -15,17 +15,30 @@ import java.util.List;
  * Reads the network key from proxy-key.txt, generating the file with a new key when it does not exist.
  */
 public final class KeyFile {
+    /**
+     * Name of the key file in the proxy plugin's data folder.
+     */
     public static final String FILE_NAME = "proxy-key.txt";
 
     /**
      * The loaded key and whether it was just generated.
+     *
+     * @param key the network key
+     * @param generated true if the file did not exist and the key was just generated
      */
     public record Result(NetworkKey key, boolean generated) {}
 
+    /**
+     * Static helper; not instantiated.
+     */
     private KeyFile() {}
 
     /**
-     * @throws IOException              if the file cannot be read or written
+     * Reads the key from proxy-key.txt, or creates the file with a new key if it does not exist.
+     *
+     * @param dataDir the proxy plugin's data folder, where proxy-key.txt lives
+     * @return the key, and whether it was generated
+     * @throws IOException if the file cannot be read or written
      * @throws IllegalArgumentException if the file exists but holds no valid key
      */
     public static Result loadOrCreate(Path dataDir) throws IOException {

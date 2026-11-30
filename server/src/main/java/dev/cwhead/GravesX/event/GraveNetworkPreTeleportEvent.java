@@ -55,11 +55,21 @@ public class GraveNetworkPreTeleportEvent extends GraveNetworkEvent {
         return networkGrave;
     }
 
+    /**
+     * Gets the handlers listening to this event.
+     *
+     * @return the handler list
+     */
     @Override
     public @NotNull HandlerList getHandlers() {
         return HANDLERS;
     }
 
+    /**
+     * Gets the handlers listening to this event type.
+     *
+     * @return the handler list
+     */
     public static @NotNull HandlerList getHandlerList() {
         return HANDLERS;
     }

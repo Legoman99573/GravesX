@@ -16,10 +16,21 @@ import net.md_5.bungee.event.EventHandler;
 public final class BungeeListener implements Listener {
     private final ProxyCore core;
 
+    /**
+     * Creates the listener.
+     *
+     * @param core the shared proxy logic events are passed to
+     */
     public BungeeListener(ProxyCore core) {
         this.core = core;
     }
 
+    /**
+     * Passes GravesX messages from backend servers to the core. Messages on the GravesX channel are never
+     * forwarded, so players cannot send them to a server.
+     *
+     * @param event the plugin message
+     */
     @EventHandler
     public void onPluginMessage(PluginMessageEvent event) {
         if (!event.getTag().equals(Protocol.CHANNEL))
@@ -36,6 +47,11 @@ public final class BungeeListener implements Listener {
         core.handleBackend(server.getInfo().getName(), player.getUniqueId(), event.getData());
     }
 
+    /**
+     * Tells the core a player finished connecting to a server.
+     *
+     * @param event the server switch
+     */
     @EventHandler
     public void onSwitch(ServerSwitchEvent event) {
         ProxiedPlayer player = event.getPlayer();
@@ -45,6 +61,11 @@ public final class BungeeListener implements Listener {
         }
     }
 
+    /**
+     * Tells the core a player left the proxy.
+     *
+     * @param event the disconnect
+     */
     @EventHandler
     public void onDisconnect(PlayerDisconnectEvent event) {
         core.onPlayerQuit(event.getPlayer().getUniqueId());

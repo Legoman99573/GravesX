@@ -32,9 +32,25 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Platform-independent proxy logic: server registry, grave tracking, cross-server teleports.
  */
 public final class ProxyCore {
+    /**
+     * A cross-server teleport waiting for the player to arrive on {@code server}.
+     *
+     * @param server the server the player is being sent to
+     * @param grave UUID of the grave to teleport to
+     * @param origin the server the teleport started on, or empty if unknown
+     * @param expiresAt when the teleport stops being valid, in epoch milliseconds
+     */
     private record Pending(String server, UUID grave, String origin, long expiresAt) {}
 
+    /**
+     * Store work that may throw; runs on the store thread.
+     */
     private interface StoreTask {
+        /**
+         * Does the store work.
+         *
+         * @throws Exception if the store work fails; it is logged
+         */
         void run() throws Exception;
     }
 
@@ -77,6 +93,9 @@ public final class ProxyCore {
 
     /**
      * A full sync in progress from one server: its id and the owners received so far.
+     *
+     * @param id the id the server chose for this sync
+     * @param owners the owners received so far
      */
     private record SyncState(long id, Set<UUID> owners) {}
 
@@ -85,6 +104,13 @@ public final class ProxyCore {
      */
     private final Map<String, SyncState> syncs = new ConcurrentHashMap<>();
 
+    /**
+     * Creates the proxy logic: loads the server registry, config.yml, proxy-key.txt and the grave store.
+     *
+     * @param platform the proxy platform (Velocity or BungeeCord)
+     * @param dataDir the plugin's data folder
+     * @param libraries downloads snakeyaml and the JDBC driver when needed
+     */
     public ProxyCore(ProxyPlatform platform, Path dataDir, ProxyLibraries libraries) {
         this.platform = platform;
         this.dataDir = dataDir;
@@ -95,6 +121,9 @@ public final class ProxyCore {
         reload();
     }
 
+    /**
+     * Reloads config.yml, the network key and, if its settings changed, the grave store.
+     */
     public void reload() {
         try {
             config = ProxyConfig.load(dataDir, platform::info);
@@ -136,7 +165,10 @@ public final class ProxyCore {
     }
 
     /**
-     * Signs a message for the backend the player is on.
+     * Signs a message and sends it to the server the player is on. Nothing is sent without a network key.
+     *
+     * @param player UUID of the player whose server should receive it
+     * @param body the unsigned message (opcode and payload)
      */
     private void sendToBackend(UUID player, byte[] body) {
         SecureChannel ch = channel;
@@ -146,6 +178,11 @@ public final class ProxyCore {
         platform.sendToBackend(player, ch.seal(SecureChannel.Direction.TO_SERVER, player, body));
     }
 
+    /**
+     * Gets the fingerprint of the loaded network key.
+     *
+     * @return the fingerprint, or null if no key is loaded
+     */
     public String keyFingerprint() {
         return keyFingerprint;
     }
@@ -183,6 +220,9 @@ public final class ProxyCore {
         store = new MemoryGraveStore(dataDir.resolve("graves.txt"));
     }
 
+    /**
+     * Finishes pending store work and saves everything.
+     */
     public void shutdown() {
         executor.shutdown();
         try {
@@ -199,15 +239,29 @@ public final class ProxyCore {
 
     /**
      * Whether proxy messages should be parsed as MiniMessage.
-     * */
+     *
+     * @return true if MiniMessage is enabled in the config
+     */
     public boolean isMiniMessage() {
         return config.miniMessage();
     }
 
+    /**
+     * Checks whether GravesX should ignore a server (servers.exclude in the config).
+     *
+     * @param server the server name, any case
+     * @return true if the server is excluded
+     */
     public boolean isExcluded(String server) {
         return config.isExcluded(server);
     }
 
+    /**
+     * Checks whether players see a server: it is not excluded, and has GravesX when servers without it are hidden.
+     *
+     * @param server the server name
+     * @return true if the server is shown
+     */
     private boolean isVisible(String server) {
         if (isExcluded(server))
             return false;
@@ -215,6 +269,12 @@ public final class ProxyCore {
         return !config.ignoreWithoutGravesX() || registry.isInstalled(server);
     }
 
+    /**
+     * Finds a server by name, ignoring case.
+     *
+     * @param name the name the player typed
+     * @return the server name in the proxy's spelling, or null if there is no such server
+     */
     private String resolveServer(String name) {
         for (String s : platform.serverNames()) {
             if (s.equalsIgnoreCase(name)) return s;
@@ -223,6 +283,12 @@ public final class ProxyCore {
         return null;
     }
 
+    /**
+     * Runs store work on the store thread and logs it if it fails.
+     *
+     * @param what what the task does, for the log
+     * @param task the store work
+     */
     private void async(String what, StoreTask task) {
         executor.execute(() -> {
             try {
@@ -234,7 +300,11 @@ public final class ProxyCore {
     }
 
     /**
-     * Called after a player has finished connecting to a backend server.
+     * Called after a player has connected to a backend server: introduces the proxy to that server
+     * and, if a teleport to it is pending, tells it to teleport the player.
+     *
+     * @param player UUID of the player
+     * @param server the server they connected to
      */
     public void onPlayerConnected(UUID player, String server) {
         if (!isExcluded(server)) {
@@ -251,6 +321,11 @@ public final class ProxyCore {
         }
     }
 
+    /**
+     * Drops the player's pending teleport when they leave the proxy.
+     *
+     * @param player UUID of the player
+     */
     public void onPlayerQuit(UUID player) {
         pending.remove(player);
     }
@@ -258,8 +333,9 @@ public final class ProxyCore {
     /**
      * Handles a plugin message that came from a backend server.
      *
-     * @param server  name of the backend that sent it (as registered on the proxy)
+     * @param server name of the backend that sent it (as registered on the proxy)
      * @param carrier the player whose connection carried the message
+     * @param envelope the signed message; unsigned or invalid messages are rejected
      */
     public void handleBackend(String server, UUID carrier, byte[] envelope) {
         SecureChannel ch = channel;
@@ -331,6 +407,13 @@ public final class ProxyCore {
         }
     }
 
+    /**
+     * Stores one owner's graves as reported by a server, and counts the owner towards a running full sync.
+     *
+     * @param server the server that sent the update
+     * @param in the rest of the GRAVES_UPDATE message
+     * @throws IOException if reading or writing fails
+     */
     private void handleGravesUpdate(String server, DataInputStream in) throws IOException {
         UUID owner = Protocol.readUuid(in);
         in.readInt();
@@ -359,6 +442,12 @@ public final class ProxyCore {
         queueSave();
     }
 
+    /**
+     * Answers /graves network: grave counts per server, plus one server's graves if asked.
+     *
+     * @param player UUID of the player who ran the command
+     * @param detailServer server to list graves for, or empty for counts only
+     */
     private void handleNetworkRequest(UUID player, String detailServer) {
         String current = platform.currentServer(player);
         String detail = detailServer.isEmpty() ? null : resolveServer(detailServer);
@@ -401,6 +490,11 @@ public final class ProxyCore {
      * End of a full sync: drop graves of owners the server no longer reported, then confirm to the server.
      * An incomplete sync (fewer owners than announced, e.g. the carrier left mid-sync) is not confirmed,
      * so the server sends it again.
+     *
+     * @param server the server that sent the sync
+     * @param carrier UUID of the player whose connection carried it; the confirmation goes back the same way
+     * @param id the sync id from SYNC_BEGIN
+     * @param expectedOwners how many owners the server says it sent
      */
     private void handleSyncEnd(String server, UUID carrier, long id, int expectedOwners) {
         String key = server.toLowerCase(Locale.ROOT);
@@ -422,6 +516,12 @@ public final class ProxyCore {
         sendToBackend(carrier, simple(Protocol.SYNC_COMPLETE, out -> out.writeLong(id)));
     }
 
+    /**
+     * Builds the QUERY message that tells a server its name and this proxy's session id.
+     *
+     * @param server the name of the server receiving it
+     * @return the unsigned QUERY message
+     */
     private byte[] queryPacket(String server) {
         return simple(Protocol.QUERY, out -> {
             out.writeInt(Protocol.VERSION);
@@ -433,6 +533,8 @@ public final class ProxyCore {
     /**
      * Every grave the player has on other GravesX servers, for the backend's /graves list GUI.
      * The player's current server is left out because the backend already shows its own graves.
+     *
+     * @param player UUID of the player who opened the list
      */
     private void handleNetworkListRequest(UUID player) {
         String current = platform.currentServer(player);
@@ -471,11 +573,11 @@ public final class ProxyCore {
     }
 
     /**
-     * Picks the grave to teleport to from the player's newest-first graves on the target server.
-     * Returns null after messaging the player when there is nothing to teleport to.
-     */
-    /**
      * Teleports the player to one of their graves, identified by its UUID, on the requested server.
+     *
+     * @param player UUID of the player
+     * @param requested the server the grave is on, any case
+     * @param graveId UUID of the grave
      */
     private void handleTeleportGraveRequest(UUID player, String requested, UUID graveId) {
         sendToBackend(player, simple(Protocol.ACK, out -> { }));
@@ -530,6 +632,9 @@ public final class ProxyCore {
     /**
      * The destination cancelled a network teleport (GraveNetworkTeleportEvent / GraveNetworkPostTeleportEvent):
      * send the player back to the server the teleport started on.
+     *
+     * @param player UUID of the player
+     * @param requested the server the teleport started on
      */
     private void handleReturnRequest(UUID player, String requested) {
         String target = resolveServer(requested);
@@ -548,38 +653,84 @@ public final class ProxyCore {
     }
 
     /**
-     *  Runs gravesproxy command. Returns the lines to show the sender.
+     * Runs {@code /gravesproxy}.
+     *
+     * @param admin whether the sender has the {@code gravesx.proxy.admin} permission
+     * @param args the command arguments
+     * @return the lines to send to the sender, with {@code &} colour codes
      */
     public List<String> command(boolean admin, String[] args) {
         return adminCommand.run(admin, args);
     }
 
+    /**
+     * Suggests completions for {@code /gravesproxy}.
+     *
+     * @param args the arguments typed so far
+     * @return the suggestions
+     */
     public List<String> tabComplete(String[] args) {
         return adminCommand.tabComplete(args);
     }
 
+    /**
+     * Gets the loaded config.
+     *
+     * @return the current settings
+     */
     public ProxyConfig config() {
         return config;
     }
 
+    /**
+     * Gets the servers known to run GravesX.
+     *
+     * @return the server registry
+     */
     public ServerRegistry registry() {
         return registry;
     }
 
+    /**
+     * Describes where graves are stored, for {@code /gravesproxy}.
+     *
+     * @return the store description, or {@code none}
+     */
     public String storeDescription() {
         return store == null ? "none" : store.describe();
     }
 
+    /**
+     * Forgets that a server runs GravesX and deletes its stored graves.
+     *
+     * @param server the server name
+     */
     public void forgetServer(String server) {
         registry.forget(server);
         queueSave();
         async("forgetting server " + server, () -> store.forgetServer(server));
     }
 
+    /**
+     * Writes a message payload.
+     */
     private interface Writer {
+        /**
+         * Writes the message payload.
+         *
+         * @param out the message being built
+         * @throws IOException if reading or writing fails
+         */
         void write(DataOutputStream out) throws IOException;
     }
 
+    /**
+     * Builds an unsigned message: the opcode, then the payload.
+     *
+     * @param op the opcode from {@link Protocol}
+     * @param writer writes the payload
+     * @return the message bytes
+     */
     private static byte[] simple(byte op, Writer writer) {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -593,6 +744,14 @@ public final class ProxyCore {
         }
     }
 
+    /**
+     * Builds the TELEPORT_EXECUTE message that tells the grave's server to teleport the player.
+     *
+     * @param player UUID of the player
+     * @param grave UUID of the grave
+     * @param origin the server the teleport started on
+     * @return the unsigned message
+     */
     private static byte[] executePacket(UUID player, UUID grave, String origin) {
         return simple(Protocol.TELEPORT_EXECUTE, out -> {
             Protocol.writeUuid(out, player);
@@ -601,6 +760,9 @@ public final class ProxyCore {
         });
     }
 
+    /**
+     * Saves the server registry and grave store a few seconds later; calls in between are merged.
+     */
     void queueSave() {
         if (saveQueued.compareAndSet(false, true)) {
             platform.runLater(() -> {

@@ -12,6 +12,9 @@ import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.function.Consumer;
 
+/**
+ * Settings from the proxy's config.yml.
+ */
 public final class ProxyConfig {
     /**
      * Version of the bundled proxy-config.yml. Bump it whenever settings are added so existing configs get them.
@@ -39,6 +42,19 @@ public final class ProxyConfig {
     private long postConnectDelayMillis = 1_000L;
     private final Map<String, String> messages = new HashMap<>(DEFAULT_MESSAGES);
 
+    /**
+     * Creates settings with every value at its default, as used when config.yml cannot be read.
+     */
+    public ProxyConfig() {
+    }
+
+    /**
+     * Loads config.yml (copying the default if missing and updating it if outdated) without logging.
+     *
+     * @param dataDir the proxy plugin's data folder
+     * @return the loaded settings
+     * @throws IOException if reading or writing fails
+     */
     public static ProxyConfig load(Path dataDir) throws IOException {
         return load(dataDir, message -> { });
     }
@@ -46,7 +62,10 @@ public final class ProxyConfig {
     /**
      * Loads config.yml, first updating it to {@link #CURRENT_VERSION} when it is older.
      *
+     * @param dataDir the proxy plugin's data folder, where config.yml lives
      * @param info receives a line when the file was updated
+     * @return the loaded settings
+     * @throws IOException if reading or writing fails
      */
     @SuppressWarnings("unchecked")
     public static ProxyConfig load(Path dataDir, Consumer<String> info) throws IOException {
@@ -148,7 +167,11 @@ public final class ProxyConfig {
     /**
      * Backs up config.yml and rewrites it from the bundled template with the admin's values.
      *
+     * @param file the config.yml to update
+     * @param user the admin's current settings, as parsed from the file
+     * @param version the file's current config-version, used to name the backup
      * @return the updated config, or null if the template is missing or the merge did not produce valid YAML
+     * @throws IOException if reading or writing fails
      */
     private static Map<?, ?> update(Path file, Map<?, ?> user, int version) throws IOException {
         String template;
@@ -168,35 +191,77 @@ public final class ProxyConfig {
         return mergedMap;
     }
 
+    /**
+     * Gets the database settings.
+     *
+     * @return the database section
+     */
     public DatabaseConfig database() { return database; }
 
+    /**
+     * Converts a config value to text.
+     *
+     * @param o the value, may be null
+     * @param fallback returned when the value is null
+     * @return the value as text, or the fallback
+     */
     private static String str(Object o, String fallback) {
         return o == null ? fallback : o.toString();
     }
 
+    /**
+     * Checks whether GravesX should ignore a server (servers.exclude).
+     *
+     * @param server the server name, any case
+     * @return true if the server is excluded
+     */
     public boolean isExcluded(String server) {
         return server != null && excluded.contains(server.toLowerCase(Locale.ROOT));
     }
 
     /**
-     * Whether messages are parsed as MiniMessage
+     * Checks whether proxy messages are parsed as MiniMessage.
+     *
+     * @return true if MiniMessage is enabled
      */
     public boolean miniMessage() {
         return miniMessage;
     }
 
+    /**
+     * Checks whether servers that never answered the GravesX handshake are hidden.
+     *
+     * @return true if servers without GravesX are hidden
+     */
     public boolean ignoreWithoutGravesX() {
         return ignoreWithoutGravesX;
     }
 
+    /**
+     * Gets how long a pending cross-server teleport stays valid.
+     *
+     * @return the timeout in milliseconds
+     */
     public long teleportTimeoutMillis() {
         return teleportTimeoutMillis;
     }
 
+    /**
+     * Gets how long to wait after a player connects before their server is messaged.
+     *
+     * @return the delay in milliseconds
+     */
     public long postConnectDelayMillis() {
         return postConnectDelayMillis;
     }
 
+    /**
+     * Gets a configured message with the prefix in front and placeholders filled in.
+     *
+     * @param key the key under {@code messages:}, e.g. {@code teleporting}
+     * @param replacements placeholder names and values in pairs, e.g. {@code "server", "lobby"} for %server%
+     * @return the message with {@code &} colour codes, ready to format
+     */
     public String message(String key, String... replacements) {
         String text = messages.getOrDefault(key, DEFAULT_MESSAGES.getOrDefault(key, key));
 

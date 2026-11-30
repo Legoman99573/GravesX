@@ -25,6 +25,13 @@ public final class GravesXVelocity {
     private final Path dataDirectory;
     private ProxyCore core;
 
+    /**
+     * Created by Velocity when the plugin loads.
+     *
+     * @param proxy the Velocity proxy
+     * @param logger the plugin's logger
+     * @param dataDirectory the plugin's data folder
+     */
     @Inject
     public GravesXVelocity(ProxyServer proxy, Logger logger, @DataDirectory Path dataDirectory) {
         this.proxy = proxy;
@@ -32,6 +39,11 @@ public final class GravesXVelocity {
         this.dataDirectory = dataDirectory;
     }
 
+    /**
+     * Loads libraries and the core, then registers the channel, listener and command.
+     *
+     * @param event the proxy start
+     */
     @Subscribe
     public void onInit(ProxyInitializeEvent event) {
         VelocityPlatform platform = new VelocityPlatform(this, proxy, logger, () -> core != null && core.isMiniMessage());
@@ -45,6 +57,11 @@ public final class GravesXVelocity {
         logger.info("GravesX proxy support enabled.");
     }
 
+    /**
+     * Saves and shuts the core down.
+     *
+     * @param event the proxy shutdown
+     */
     @Subscribe
     public void onShutdown(ProxyShutdownEvent event) {
         if (core != null) {

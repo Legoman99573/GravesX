@@ -7,19 +7,49 @@ import java.util.Locale;
  *  The databases supported for the global network store.
  */
 public enum SqlDialect {
+    /**
+     * MySQL.
+     */
     MYSQL("com.mysql.cj.jdbc.Driver", 3306),
+    /**
+     * MariaDB.
+     */
     MARIADB("org.mariadb.jdbc.Driver", 3306),
+    /**
+     * PostgreSQL.
+     */
     POSTGRESQL("org.postgresql.Driver", 5432),
+    /**
+     * Microsoft SQL Server.
+     */
     MSSQL("com.microsoft.sqlserver.jdbc.SQLServerDriver", 1433);
 
+    /**
+     * Fully qualified class name of the JDBC driver.
+     */
     public final String driverClass;
+    /**
+     * Port used when the config sets {@code port: 0}.
+     */
     public final int defaultPort;
 
+    /**
+     * Creates a dialect.
+     *
+     * @param driverClass the JDBC driver class name
+     * @param defaultPort the port used when the config says 0
+     */
     SqlDialect(String driverClass, int defaultPort) {
         this.driverClass = driverClass;
         this.defaultPort = defaultPort;
     }
 
+    /**
+     * Finds the dialect for a database type from the config, accepting common aliases (e.g. POSTGRES).
+     *
+     * @param type the type name, any case; may be null
+     * @return the dialect, or null if the type is not supported
+     */
     public static SqlDialect parse(String type) {
         String t = type == null ? "" : type.trim().toUpperCase(Locale.ROOT);
         return switch (t) {
@@ -31,6 +61,14 @@ public enum SqlDialect {
         };
     }
 
+    /**
+     * Builds the JDBC URL for this database type.
+     *
+     * @param host the database host
+     * @param port the port, or 0 for the default
+     * @param database the database name
+     * @return the JDBC URL
+     */
     String url(String host, int port, String database) {
         int p = port > 0 ? port : defaultPort;
         return switch (this) {
@@ -43,6 +81,9 @@ public enum SqlDialect {
 
     /**
      * Statements that create the table and index if they do not exist yet.
+     *
+     * @param table the table name
+     * @return the SQL statements to run, in order
      */
     List<String> schema(String table) {
         String idx = "idx_" + table + "_owner";
@@ -73,6 +114,10 @@ public enum SqlDialect {
 
     /**
      *  SELECT of one owner's graves on one server, newest first, with the row limit already applied.
+     *
+     * @param table the table name
+     * @param limit the maximum number of rows (at least 1)
+     * @return the SQL, with the owner UUID and server name as its two parameters
      */
     String selectGraves(String table, int limit) {
         int n = Math.max(1, limit);

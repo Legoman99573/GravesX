@@ -362,6 +362,14 @@ public class ItemStackManager extends EntityDataManager {
         return itemStack;
     }
 
+    /**
+     * Fills a network grave's placeholders into a line, then applies PlaceholderAPI, colour codes and MiniMessage.
+     *
+     * @param line the configured name or lore line
+     * @param grave the grave on another server
+     * @param viewer the player viewing the list, or null
+     * @return the formatted line
+     */
     private String formatNetworkLine(String line, NetworkGrave grave, Player viewer) {
         String replaced = line
                 .replace("%grave_uuid%", grave.id().toString())

@@ -21,14 +21,26 @@ import java.util.regex.Pattern;
 final class ProxyConfigUpdater {
     private static final Pattern KEY_LINE = Pattern.compile("^(\\s*)(\"[^\"]*\"|'[^']*'|[^\\s#'\"-][^:#]*?):(?:\\s+(.*))?$");
 
+    /**
+     * A section key and its indentation while walking the template.
+     *
+     * @param indent number of spaces before the key
+     * @param key the section key
+     */
     private record Frame(int indent, String key) {}
 
+    /**
+     * Static helper; not instantiated.
+     */
     private ProxyConfigUpdater() {}
 
     /**
+     * Merges the admin's settings into the bundled template: the template's text, comments and new settings
+     * are kept, and every setting the admin already had replaces the template default.
+     *
      * @param template the bundled default config text
-     * @param user     the admin's parsed config
-     * @param version  the version to write into config-version
+     * @param user the admin's parsed config
+     * @param version the version to write into config-version
      * @return the merged config text
      */
     static String merge(String template, Map<?, ?> user, int version) {
@@ -123,8 +135,21 @@ final class ProxyConfigUpdater {
         return String.join(System.lineSeparator(), out);
     }
 
+    /**
+     * Result of a path lookup: whether the path exists, and its value.
+     *
+     * @param present whether the path exists
+     * @param value the value at the path, or null
+     */
     private record Lookup(boolean present, Object value) {}
 
+    /**
+     * Finds the value at a key path in parsed YAML.
+     *
+     * @param root the parsed YAML
+     * @param path the keys from the top level down
+     * @return whether the path exists, and its value
+     */
     private static Lookup lookup(Map<?, ?> root, List<String> path) {
         Object current = root;
         for (String part : path) {
@@ -145,6 +170,13 @@ final class ProxyConfigUpdater {
         return new Lookup(true, current);
     }
 
+    /**
+     * Checks whether a map has a key, comparing keys as text.
+     *
+     * @param map the map to search
+     * @param key the key to find
+     * @return true if the map has the key
+     */
     private static boolean containsKey(Map<?, ?> map, Object key) {
         for (Object k : map.keySet()) {
             if (k != null && key != null && k.toString().equals(key.toString())) return true;
@@ -154,6 +186,9 @@ final class ProxyConfigUpdater {
 
     /**
      * Splits "value   # comment" into the value and the comment including the whitespace before it.
+     *
+     * @param rest the text after {@code key:} on a line
+     * @return the value, and the comment including the whitespace before it (empty if none)
      */
     private static String[] splitComment(String rest) {
         boolean single = false, dbl = false;
@@ -170,12 +205,23 @@ final class ProxyConfigUpdater {
         return new String[]{rest.trim(), ""};
     }
 
+    /**
+     * Removes the quotes around a quoted YAML key.
+     *
+     * @param key the key as written in the file
+     * @return the key without quotes
+     */
     private static String unquote(String key) {
         if (key.length() >= 2 && (key.startsWith("\"") && key.endsWith("\"") || key.startsWith("'") && key.endsWith("'")))
             return key.substring(1, key.length() - 1);
         return key;
     }
 
+    /**
+     * Creates a YAML writer that puts lists and maps on one line.
+     *
+     * @return the YAML writer
+     */
     private static Yaml flowDumper() {
         DumperOptions options = new DumperOptions();
         options.setDefaultFlowStyle(DumperOptions.FlowStyle.FLOW);
@@ -185,6 +231,13 @@ final class ProxyConfigUpdater {
         return new Yaml(options);
     }
 
+    /**
+     * Writes a value as single-line YAML.
+     *
+     * @param dumper the writer from {@link #flowDumper()}
+     * @param value the value to write
+     * @return the value as YAML text
+     */
     private static String dump(Yaml dumper, Object value) {
         return dumper.dump(value).trim();
     }

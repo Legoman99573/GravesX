@@ -66,6 +66,12 @@ public class ProxyBridge implements PluginMessageListener {
      */
     private static final long LIST_TIMEOUT_TICKS = 30L;
 
+    /**
+     * A pending grave list request and what to do with the answer.
+     *
+     * @param token unique id, so a late answer cannot complete a newer request
+     * @param callback receives the graves, or an empty list on timeout
+     */
     private record ListRequest(long token, Consumer<List<NetworkGrave>> callback) {}
 
 
@@ -99,19 +105,33 @@ public class ProxyBridge implements PluginMessageListener {
     private static final java.security.SecureRandom SYNC_IDS = new java.security.SecureRandom();
     private static final int SYNC_OWNERS_PER_TICK = 25;
     private static final long SYNC_CONFIRM_TIMEOUT_TICKS = 200L;
-    /** Set on the first tick after startup, once every grave is loaded. */
+    /**
+     * Set on the first tick after startup, once every grave is loaded.
+     */
     private volatile boolean startupComplete;
-    /** True until the proxy confirms a full sync for its current session. */
+    /**
+     * True until the proxy confirms a full sync for its current session.
+     */
     private volatile boolean fullSyncNeeded = true;
     private volatile boolean syncInProgress;
     private volatile long pendingSyncId;
     private volatile boolean hasProxySession;
     private volatile long proxySession;
 
+    /**
+     * Creates the bridge. It does nothing until {@link #enable()} is called.
+     *
+     * @param plugin the GravesX plugin
+     */
     public ProxyBridge(Graves plugin) {
         this.plugin = plugin;
     }
 
+    /**
+     * Starts the bridge if settings.integration.proxy.key holds a valid key: registers the plugin message
+     * channel, schedules the periodic sync and queues a full sync for when startup completes. Logs a warning
+     * and stays off if the key is missing or invalid.
+     */
     public void enable() {
         if (enabled)
             return;
@@ -164,6 +184,8 @@ public class ProxyBridge implements PluginMessageListener {
     /**
      * Sends every grave on this server to the proxy: SYNC_BEGIN, one GRAVES_UPDATE per owner (spread over ticks),
      * SYNC_END. The proxy confirms with SYNC_COMPLETE; until then the sync is retried.
+     *
+     * @param carrier the online player whose connection carries the sync
      */
     private void startFullSync(Player carrier) {
         if (!enabled || !startupComplete || syncInProgress)
@@ -181,6 +203,17 @@ public class ProxyBridge implements PluginMessageListener {
         sendSyncBatch(carrier, id, snapshot, owners, 0, graveCount);
     }
 
+    /**
+     * Sends the next batch of owners in a full sync, then SYNC_END once every owner is sent.
+     * If the carrier leaves, the sync restarts with another player.
+     *
+     * @param carrier the online player whose connection carries the sync
+     * @param id the sync id sent in SYNC_BEGIN
+     * @param snapshot every owner's graves, taken when the sync started
+     * @param owners the owners to send, in order
+     * @param from index in {@code owners} to start this batch at
+     * @param graveCount total graves in the sync, for the log
+     */
     private void sendSyncBatch(Player carrier, long id, Map<UUID, List<Grave>> snapshot, List<UUID> owners, int from, int graveCount) {
         if (!enabled || pendingSyncId != id)
             return;
@@ -218,6 +251,8 @@ public class ProxyBridge implements PluginMessageListener {
 
     /**
      * Every non-abandoned grave on this server, grouped by owner.
+     *
+     * @return owner UUID to that owner's graves
      */
     private Map<UUID, List<Grave>> snapshotGraves() {
         Map<UUID, List<Grave>> byOwner = new java.util.HashMap<>();
@@ -229,6 +264,9 @@ public class ProxyBridge implements PluginMessageListener {
         return byOwner;
     }
 
+    /**
+     * Stops the bridge: unregisters the channel, cancels countdowns and clears all state.
+     */
     public void disable() {
         if (!enabled)
             return;
@@ -257,6 +295,11 @@ public class ProxyBridge implements PluginMessageListener {
         return serverName;
     }
 
+    /**
+     * Checks whether the bridge is running.
+     *
+     * @return true if proxy support is on and the network key is valid
+     */
     public boolean isEnabled() {
         return enabled;
     }
@@ -264,6 +307,9 @@ public class ProxyBridge implements PluginMessageListener {
     /**
      * Whether network graves should be shown to this player: proxy support is on, a GravesX proxy has
      * answered, the player may use network features and the list GUI has network graves enabled.
+     *
+     * @param player the player opening their grave list
+     * @return true if network graves should be requested
      */
     public boolean isNetworkListAvailable(Player player) {
         return enabled && proxyDetected
@@ -274,6 +320,9 @@ public class ProxyBridge implements PluginMessageListener {
     /**
      * Asks the proxy for the player's graves on other servers. The callback runs on the player's thread with the
      * graves, or with an empty list if the proxy does not answer in time.
+     *
+     * @param player the player whose graves to list; also carries the request
+     * @param callback receives the graves on other servers, on the player's thread
      */
     public void requestNetworkList(Player player, Consumer<List<NetworkGrave>> callback) {
         ListRequest request = new ListRequest(tokens.incrementAndGet(), callback);
@@ -290,6 +339,9 @@ public class ProxyBridge implements PluginMessageListener {
 
     /**
      * Sends the player to a grave on another server (clicked in the grave list GUI).
+     *
+     * @param player the player who clicked the grave
+     * @param grave the grave on another server
      */
     public void teleportToGrave(Player player, NetworkGrave grave) {
         startNetworkTeleport(player, grave.server(), grave.id(), grave);
@@ -299,8 +351,10 @@ public class ProxyBridge implements PluginMessageListener {
      * Source-server half of a network teleport: permission check, {@link GraveNetworkPreTeleportEvent},
      * the optional countdown, then the request to the proxy.
      *
+     * @param player the player teleporting
+     * @param server the server the grave is on
      * @param graveId the grave's UUID
-     * @param grave   the grave's details when picked in the GUI, or null when picked by command
+     * @param grave the grave's details when picked in the GUI, or null when picked by command
      */
     private void startNetworkTeleport(Player player, String server, UUID graveId, NetworkGrave grave) {
         if (!enabled)
@@ -332,6 +386,11 @@ public class ProxyBridge implements PluginMessageListener {
 
     /**
      * Counts down on the source server before the player is handed to the proxy, like the local teleport delay.
+     *
+     * @param player the player teleporting
+     * @param server the server the grave is on, shown in the boss bar
+     * @param delaySeconds how long to count down, in seconds
+     * @param send sends the teleport request when the countdown ends
      */
     private void startWarmup(Player player, String server, long delaySeconds, Runnable send) {
         UUID id = player.getUniqueId();
@@ -390,12 +449,26 @@ public class ProxyBridge implements PluginMessageListener {
         }, 0L, 20L);
     }
 
+    /**
+     * Stops a player's countdown and removes its boss bar, if one is running.
+     *
+     * @param id UUID of the player
+     */
     private void cancelWarmup(UUID id) {
         Runnable stop = warmups.remove(id);
         if (stop != null)
             stop.run();
     }
 
+    /**
+     * Fills in the countdown boss bar text.
+     *
+     * @param text message.network.teleport-waiting from the player's language
+     * @param player the player, for PlaceholderAPI
+     * @param server replaces %server%
+     * @param seconds replaces %seconds%
+     * @return the formatted title
+     */
     private String formatWarmup(String text, Player player, String server, long seconds) {
         String parsed = StringUtil.parseString(text
                 .replace("%server%", server)
@@ -405,6 +478,8 @@ public class ProxyBridge implements PluginMessageListener {
 
     /**
      * A player joined this server: introduce ourselves and push their graves.
+     *
+     * @param player the player who joined
      */
     public void onPlayerJoin(Player player) {
         if (!enabled) return;
@@ -421,6 +496,8 @@ public class ProxyBridge implements PluginMessageListener {
     /**
      * A grave owned by this player was created or removed (called by DataManager for every add/remove).
      * Bursts, for example a purge of many graves, are coalesced into one update per owner.
+     *
+     * @param owner UUID of the grave owner; null is ignored
      */
     public void onGraveChanged(UUID owner) {
         if (!enabled || owner == null)
@@ -437,6 +514,10 @@ public class ProxyBridge implements PluginMessageListener {
         }, 20L);
     }
 
+    /**
+     * Runs every sync-interval-seconds: retries an unconfirmed full sync, otherwise resends the graves of
+     * online players that changed and of owners whose update could not be sent earlier.
+     */
     private void periodicSync() {
         if (!enabled)
             return;
@@ -457,6 +538,11 @@ public class ProxyBridge implements PluginMessageListener {
             flushDirty(carrier);
     }
 
+    /**
+     * Sends the graves of owners whose update could not be sent earlier because nobody was online.
+     *
+     * @param carrier the online player whose connection carries the updates
+     */
     private void flushDirty(Player carrier) {
         for (UUID owner : new ArrayList<>(dirty)) {
             if (dirty.remove(owner)) {
@@ -465,11 +551,22 @@ public class ProxyBridge implements PluginMessageListener {
         }
     }
 
+    /**
+     * Finds a player to carry messages to the proxy.
+     *
+     * @return any online player, or null if nobody is online
+     */
     private Player anyPlayer() {
         for (Player p : Bukkit.getOnlinePlayers()) return p;
         return null;
     }
 
+    /**
+     * Sends an owner's graves now, using the owner or any other online player as carrier.
+     *
+     * @param owner UUID of the grave owner
+     * @return true if sent, false if nobody is online to carry the message
+     */
     private boolean sync(UUID owner) {
         Player carrier = Bukkit.getPlayer(owner);
 
@@ -484,6 +581,11 @@ public class ProxyBridge implements PluginMessageListener {
         return true;
     }
 
+    /**
+     * Tells the proxy this server runs GravesX, with its protocol version and plugin version.
+     *
+     * @param carrier the online player whose connection carries the message
+     */
     private void sendHello(Player carrier) {
         send(carrier, build(HELLO, out -> {
             out.writeInt(PROTOCOL_VERSION);
@@ -491,6 +593,12 @@ public class ProxyBridge implements PluginMessageListener {
         }));
     }
 
+    /**
+     * Sends an owner's graves if they changed since they were last sent.
+     *
+     * @param owner UUID of the grave owner
+     * @param carrier the online player whose connection carries the message
+     */
     private void sendGraves(UUID owner, Player carrier) {
         sendGraves(owner, plugin.getGraveManager().getGraveList(owner), carrier, false);
     }
@@ -498,6 +606,9 @@ public class ProxyBridge implements PluginMessageListener {
     /**
      * Sends one owner's graves to the proxy.
      *
+     * @param owner UUID of the grave owner
+     * @param ownerGraves the owner's graves on this server
+     * @param carrier the online player whose connection carries the message
      * @param force send even if nothing changed since the last send (full sync)
      */
     private void sendGraves(UUID owner, List<Grave> ownerGraves, Player carrier, boolean force) {
@@ -544,6 +655,12 @@ public class ProxyBridge implements PluginMessageListener {
         }));
     }
 
+    /**
+     * Signs a message and sends it to the proxy over a player's connection, on that player's thread.
+     *
+     * @param carrier the online player whose connection carries the message
+     * @param data the unsigned message (opcode and payload)
+     */
     private void send(Player carrier, byte[] data) {
         if (carrier == null || !enabled)
             return;
@@ -560,6 +677,13 @@ public class ProxyBridge implements PluginMessageListener {
         });
     }
 
+    /**
+     * Handles a message from the proxy. Messages that are not signed with the network key are dropped.
+     *
+     * @param channel the plugin message channel; only {@value #CHANNEL} is handled
+     * @param player the player whose connection carried the message
+     * @param message the signed message
+     */
     @Override
     public void onPluginMessageReceived(String channel, Player player, byte[] message) {
         if (!enabled || !CHANNEL.equals(channel)) return;
@@ -655,6 +779,8 @@ public class ProxyBridge implements PluginMessageListener {
      * Target-server half of a network teleport: find the grave, fire {@link GraveNetworkTeleportEvent},
      * teleport, then fire {@link GraveNetworkPostTeleportEvent}. A cancel sends the player back.
      *
+     * @param player the player who arrived
+     * @param graveId UUID of the grave to teleport to
      * @param origin the server the teleport started on, or null if the proxy did not say
      */
     private void executeTeleport(Player player, UUID graveId, String origin) {
@@ -708,6 +834,15 @@ public class ProxyBridge implements PluginMessageListener {
         }, 20L);
     }
 
+    /**
+     * Fires GraveNetworkTeleportEvent, teleports the player, then fires GraveNetworkPostTeleportEvent.
+     * A cancelled event sends the player back, or undoes the teleport on the same server.
+     *
+     * @param player the player teleporting
+     * @param grave the grave
+     * @param target the safe spot next to the grave
+     * @param origin the server the teleport started on, or null if unknown
+     */
     private void teleportArrived(Player player, Grave grave, Location target, String origin) {
         String here = serverName != null ? serverName : "";
 
@@ -753,6 +888,9 @@ public class ProxyBridge implements PluginMessageListener {
 
     /**
      * Asks the proxy to send the player back to the server the network teleport started on.
+     *
+     * @param player the player to send back
+     * @param origin the server the teleport started on; nothing happens if it is null, empty or this server
      */
     private void returnToOrigin(Player player, String origin) {
         if (origin == null || origin.isEmpty() || origin.equalsIgnoreCase(serverName))
@@ -762,7 +900,11 @@ public class ProxyBridge implements PluginMessageListener {
     }
 
     /**
-     *  Handles {@code /graves network ...}.
+     * Handles {@code /graves network}: grave counts per server, {@code list {server}} to list one server's
+     * graves, and {@code tp {server} {grave-uuid}} to teleport.
+     *
+     * @param sender who ran the command; must be a player
+     * @param args the arguments, with {@code network} as the first one
      */
     public void handleCommand(CommandSender sender, String[] args) {
         if (!(sender instanceof Player player)) {
@@ -821,6 +963,13 @@ public class ProxyBridge implements PluginMessageListener {
         }
     }
 
+    /**
+     * Suggests subcommands for {@code /graves network}.
+     *
+     * @param sender who is typing
+     * @param args the arguments typed so far, with {@code network} first
+     * @return the suggestions
+     */
     public List<String> tabComplete(CommandSender sender, String[] args) {
         List<String> result = new ArrayList<>();
         if (args.length == 2) {
@@ -834,6 +983,12 @@ public class ProxyBridge implements PluginMessageListener {
         return result;
     }
 
+    /**
+     * Sends a request to the proxy and tells the player if no answer arrives within 3 seconds.
+     *
+     * @param player the player making the request; also carries it
+     * @param data the unsigned request
+     */
     private void request(Player player, byte[] data) {
         long token = tokens.incrementAndGet();
         awaiting.put(player.getUniqueId(), token);
@@ -846,6 +1001,14 @@ public class ProxyBridge implements PluginMessageListener {
         }, 60L);
     }
 
+    /**
+     * Shows the answer to {@code /graves network}: counts per server and, if asked, one server's graves
+     * with [Teleport] buttons.
+     *
+     * @param player the player who ran the command
+     * @param in the rest of the NETWORK_RESPONSE message
+     * @throws IOException if reading or writing fails
+     */
     private void showNetwork(Player player, DataInputStream in) throws IOException {
         readUuid(in); // player id, already known
         String detail = in.readUTF();
@@ -918,8 +1081,10 @@ public class ProxyBridge implements PluginMessageListener {
      * Formats {@code message.network.<key>} from the player's language: replaces %name% placeholders
      * (given as name, value pairs), PlaceholderAPI/colour codes and MiniMessage.
      *
-     * @param player     the viewer, or null for the server's default language
+     * @param player the viewer, or null for the server's default language
+     * @param key the key under {@code message.network}
      * @param withPrefix whether to put {@code message.prefix} in front
+     * @param replacements placeholder names and values in pairs, e.g. {@code "server", "lobby"}
      * @return the formatted text, or "" when the message is empty (disabled)
      */
     private String format(Player player, String key, boolean withPrefix, String... replacements) {
@@ -942,6 +1107,10 @@ public class ProxyBridge implements PluginMessageListener {
 
     /**
      * Sends {@code message.network.<key>} with the language prefix, unless the message is empty.
+     *
+     * @param player the player to send it to
+     * @param key the key under {@code message.network}
+     * @param replacements placeholder names and values in pairs
      */
     private void message(Player player, String key, String... replacements) {
         String text = format(player, key, true, replacements);
@@ -950,20 +1119,43 @@ public class ProxyBridge implements PluginMessageListener {
 
     /**
      * Sends {@code message.network.<key>} without the prefix (list lines), unless the message is empty.
+     *
+     * @param player the player to send it to
+     * @param key the key under {@code message.network}
+     * @param replacements placeholder names and values in pairs
      */
     private void line(Player player, String key, String... replacements) {
         String text = format(player, key, false, replacements);
         if (!text.isEmpty()) player.sendMessage(text);
     }
 
+    /**
+     * Builds a chat component from legacy-coloured text.
+     *
+     * @param legacyText text with section-sign colour codes
+     * @return the chat component
+     */
     private static TextComponent component(String legacyText) {
         return new TextComponent(TextComponent.fromLegacyText(legacyText));
     }
 
+    /**
+     * Sends a chat line unless it is empty.
+     *
+     * @param player the player to send it to
+     * @param line the chat line
+     */
     private static void send(Player player, TextComponent line) {
         if (!line.toPlainText().isEmpty()) player.spigot().sendMessage(line);
     }
 
+    /**
+     * Reads the graves in a NETWORK_LIST_RESPONSE.
+     *
+     * @param in the rest of the message
+     * @return the graves, grouped by server
+     * @throws IOException if reading or writing fails
+     */
     private static List<NetworkGrave> readNetworkList(DataInputStream in) throws IOException {
         List<NetworkGrave> graves = new ArrayList<>();
         int servers = in.readInt();
@@ -979,6 +1171,13 @@ public class ProxyBridge implements PluginMessageListener {
         return graves;
     }
 
+    /**
+     * Builds clickable chat text that runs a command.
+     *
+     * @param legacyText the button text, with section-sign colour codes
+     * @param command the command to run when clicked
+     * @return the button
+     */
     private static TextComponent button(String legacyText, String command) {
         TextComponent component = component(legacyText);
         component.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command));
@@ -989,7 +1188,10 @@ public class ProxyBridge implements PluginMessageListener {
      * How old something is, in the viewer's language (message.network.age-minutes / -hours / -days).
      * Returns the raw language text (colour codes not yet parsed), to be placed into another message.
      *
+     * @param plugin the GravesX plugin, for the language files
      * @param viewer the player reading it, or null for the server's default language
+     * @param millis the age in milliseconds
+     * @return e.g. {@code 5m ago}, {@code 3h ago} or {@code 2d ago}
      */
     public static String age(Graves plugin, Player viewer, long millis) {
         long minutes = Math.max(0L, millis) / 60_000L;
@@ -1012,10 +1214,26 @@ public class ProxyBridge implements PluginMessageListener {
         return (text == null ? "" : text).replace("%amount%", String.valueOf(amount));
     }
 
+    /**
+     * Writes a message payload.
+     */
     private interface Writer {
+        /**
+         * Writes the message payload.
+         *
+         * @param out the message being built
+         * @throws IOException if reading or writing fails
+         */
         void write(DataOutputStream out) throws IOException;
     }
 
+    /**
+     * Builds an unsigned message: the opcode, then the payload. {@link #send(Player, byte[])} signs it.
+     *
+     * @param op the opcode
+     * @param writer writes the payload
+     * @return the message bytes
+     */
     private static byte[] build(byte op, Writer writer) {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -1029,11 +1247,25 @@ public class ProxyBridge implements PluginMessageListener {
         }
     }
 
+    /**
+     * Writes a UUID as two longs.
+     *
+     * @param out the message being built
+     * @param uuid the UUID to write
+     * @throws IOException if reading or writing fails
+     */
     private static void writeUuid(DataOutputStream out, UUID uuid) throws IOException {
         out.writeLong(uuid.getMostSignificantBits());
         out.writeLong(uuid.getLeastSignificantBits());
     }
 
+    /**
+     * Reads a UUID written as two longs.
+     *
+     * @param in the message being read
+     * @return the UUID
+     * @throws IOException if reading or writing fails
+     */
     private static UUID readUuid(DataInputStream in) throws IOException {
         return new UUID(in.readLong(), in.readLong());
     }

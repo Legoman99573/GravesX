@@ -21,6 +21,12 @@ public final class ProxyLibraries {
     private final LibraryLoader loader;
     private final ProxyPlatform platform;
 
+    /**
+     * Creates the library loader.
+     *
+     * @param manager the Libby library manager of the proxy platform
+     * @param platform the proxy platform, used for logging
+     */
     public ProxyLibraries(LibraryManager manager, ProxyPlatform platform) {
         this.platform = platform;
         this.loader = new LibraryLoader(manager, new LibraryLog() {
@@ -53,7 +59,10 @@ public final class ProxyLibraries {
 
     /**
      * Loads the JDBC driver for the given database type. Throws if it cannot be downloaded.
-     * */
+     *
+     * @param dialect the configured database type
+     * @throws IllegalStateException if the driver cannot be downloaded or loaded
+     */
     public void loadDriver(SqlDialect dialect) {
         if (LibraryLoader.isPresent(dialect.driverClass, ProxyLibraries.class.getClassLoader())) {
             return;
@@ -66,6 +75,14 @@ public final class ProxyLibraries {
         }
     }
 
+    /**
+     * Downloads one artifact from Maven Central and adds it to the class path.
+     *
+     * @param group the group id, with {@code {}} instead of dots
+     * @param artifact the artifact id
+     * @param version the version
+     * @throws IllegalStateException if the artifact cannot be loaded
+     */
     private void load(String group, String artifact, String version) {
         LibraryRequest request = LibraryRequest.builder().coordinates(group, artifact, version).transitive(false).build();
 

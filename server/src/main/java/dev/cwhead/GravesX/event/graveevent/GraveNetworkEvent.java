@@ -32,6 +32,13 @@ public abstract class GraveNetworkEvent extends Event implements Cancellable {
     private final @NotNull String targetServer;
     private boolean cancelled;
 
+    /**
+     * Creates the event.
+     *
+     * @param player the player teleporting
+     * @param sourceServer the server the teleport started on, or null if unknown
+     * @param targetServer the server the grave is on
+     */
     protected GraveNetworkEvent(@NotNull Player player, @Nullable String sourceServer, @NotNull String targetServer) {
         this.player = Objects.requireNonNull(player, "player");
         this.sourceServer = sourceServer;
@@ -78,11 +85,21 @@ public abstract class GraveNetworkEvent extends Event implements Cancellable {
         return sourceServer == null || !sourceServer.equalsIgnoreCase(targetServer);
     }
 
+    /**
+     * Checks whether the teleport has been cancelled.
+     *
+     * @return true if cancelled
+     */
     @Override
     public boolean isCancelled() {
         return cancelled;
     }
 
+    /**
+     * Cancels or un-cancels the teleport.
+     *
+     * @param cancel true to cancel
+     */
     @Override
     public void setCancelled(boolean cancel) {
         this.cancelled = cancel;
