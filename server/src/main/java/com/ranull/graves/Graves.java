@@ -6,6 +6,7 @@ import dev.cwhead.GravesX.listener.BlockEntityExplodeListener;
 import dev.cwhead.GravesX.listener.PlayerLocaleChangeListener;
 import me.croabeast.scheduler.GlobalScheduler;
 import com.ranull.graves.command.GravesCommand;
+import com.ranull.graves.command.GravesTabCompleter;
 import com.ranull.graves.compatibility.*;
 import com.ranull.graves.listener.*;
 import com.ranull.graves.manager.*;
@@ -931,7 +932,7 @@ public class Graves extends JavaPlugin {
             GravesCommand gravesCommand = new GravesCommand(this);
 
             gravesPluginCommand.setExecutor(gravesCommand);
-            gravesPluginCommand.setTabCompleter(gravesCommand);
+            gravesPluginCommand.setTabCompleter(new GravesTabCompleter(this));
         }
 
         PluginCommand cmd = getCommand("gravesmodule");
