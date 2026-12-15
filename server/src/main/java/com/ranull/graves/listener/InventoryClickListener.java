@@ -62,6 +62,11 @@ public class InventoryClickListener implements Listener {
 
         if (clicked.getHolder() instanceof Grave grave) {
             handleGraveInventoryClick(event, player, grave);
+
+            ItemStack taken = event.getCurrentItem();
+            if (!event.isCancelled() && taken != null && taken.getType() != Material.AIR) {
+                plugin.getGraveManager().recordLooter(grave, player);
+            }
         }
 
         if (topHolder instanceof GraveList graveList) {

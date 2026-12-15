@@ -542,6 +542,10 @@ settings:
         spawn-owner: false
         # Should a grave spawn a zombie if it is looted by another player.
         spawn-other: true
+        # Should the zombie be tied to the player who took the last item out of the grave? When true, the
+        # spawn-owner/spawn-other checks and the zombie's target use that player, so only one zombie spawns
+        # for the actual looter. When false, they use whichever viewer closed the emptied grave first.
+        target-looter: true
         # Should a zombie only spawn if the player broke the grave not open it.
         only-break: false
         # Should a grave spawn a zombie if it is blown up, this only works if the grave can be blown up.

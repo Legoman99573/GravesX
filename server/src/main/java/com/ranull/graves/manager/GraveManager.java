@@ -34,6 +34,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -59,6 +60,21 @@ public class GraveManager {
      * Determine all graves that have a grave present. Ignore further if the grave exists. This helps with massive graves.
      */
     private final Set<UUID> knownGraves = Collections.newSetFromMap(new ConcurrentHashMap<>());
+
+    /**
+     * Graves whose loot completion (loot commands, message, zombie, experience, removal) has been
+     * claimed. Shared by every loot path so that viewers closed by {@link #removeGrave(Grave)}
+     * do not loot the same grave again. Weak keys avoid retaining graves once they are gone.
+     */
+    private final Set<Grave> lootedGraves = Collections.synchronizedSet(
+            Collections.newSetFromMap(new WeakHashMap<Grave, Boolean>()));
+
+    /**
+     * The player who most recently took an item out of each grave's inventory. Used to tie the
+     * looted zombie to the player who actually looted the grave rather than whichever viewer
+     * closed it first. Weak keys avoid retaining graves once they are gone.
+     */
+    private final Map<Grave, UUID> graveLooters = Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
      * Initializes the GraveManager with the specified plugin instance.
@@ -1020,6 +1036,48 @@ public class GraveManager {
             }
             try { equip.clear(); } catch (Throwable ignored) {}
         }
+    }
+
+    /**
+     * Claims the loot completion of a grave. Only the first caller for a grave gets {@code true};
+     * it must run the loot actions, or call {@link #releaseLootClaim(Grave)} if it does not.
+     *
+     * @param grave the grave being looted.
+     * @return {@code true} if the caller now owns the loot completion.
+     */
+    public boolean tryClaimLoot(Grave grave) {
+        return lootedGraves.add(grave);
+    }
+
+    /**
+     * Releases a loot claim that did not complete (for example a cancelled loot event),
+     * so the grave can be looted again later.
+     *
+     * @param grave the grave whose claim to release.
+     */
+    public void releaseLootClaim(Grave grave) {
+        lootedGraves.remove(grave);
+    }
+
+    /**
+     * Records the player as the most recent one to take an item out of the grave.
+     *
+     * @param grave  the grave.
+     * @param player the player who took an item.
+     */
+    public void recordLooter(Grave grave, Player player) {
+        graveLooters.put(grave, player.getUniqueId());
+    }
+
+    /**
+     * @param grave the grave.
+     * @return the online player who most recently took an item out of the grave, or {@code null}
+     *         if none was recorded or that player is offline.
+     */
+    @Nullable
+    public Player getLooter(Grave grave) {
+        UUID looter = graveLooters.get(grave);
+        return looter != null ? plugin.getServer().getPlayer(looter) : null;
     }
 
     /**
@@ -2542,6 +2600,10 @@ public class GraveManager {
             plugin.getEntityManager().runCommands("event.command.open", player, location, grave);
 
             if (grave.getItemAmount() <= 0) {
+                if (!tryClaimLoot(grave)) {
+                    return;
+                }
+
                 plugin.getEntityManager().runCommands("event.command.loot", player, location, grave);
                 plugin.getEntityManager().sendMessage("message.looted", player, location, grave);
                 plugin.getEntityManager().playWorldSound("sound.close", location, grave);

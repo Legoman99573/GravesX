@@ -13,21 +13,13 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.inventory.Inventory;
 
-import java.util.Collections;
 import java.util.Objects;
-import java.util.Set;
-import java.util.WeakHashMap;
 
 /**
  * Listener for handling InventoryCloseEvent to manage actions when a grave inventory is closed.
  */
 public class InventoryCloseListener implements Listener {
     private final Graves plugin;
-
-    // Multiple viewers can close the same empty grave before its scheduled removal finishes.
-    // Weak keys avoid retaining completed graves after they are no longer referenced.
-    private final Set<Grave> lootingGraves = Collections.synchronizedSet(
-            Collections.newSetFromMap(new WeakHashMap<Grave, Boolean>()));
 
     /**
      * Constructs an InventoryCloseListener with the specified Graves plugin.
@@ -96,12 +88,27 @@ public class InventoryCloseListener implements Listener {
     }
 
     /**
+     * Picks the player the looted zombie is tied to. With {@code zombie.target-looter} enabled this
+     * is the player who took the last item, so the {@code zombie.spawn-owner}/{@code zombie.spawn-other}
+     * checks and the zombie's target follow the actual looter. Otherwise, or if no online looter was
+     * recorded, it is the player whose close completed the loot.
+     */
+    private Player getZombieTarget(Player closer, Grave grave) {
+        if (plugin.getConfigManager().getConfigSection("zombie.target-looter", grave).getBoolean("zombie.target-looter", true)) {
+            Player looter = plugin.getGraveManager().getLooter(grave);
+            if (looter != null) {
+                return looter;
+            }
+        }
+        return closer;
+    }
+
+    /**
      * Handles actions for an empty (fully looted) grave.
      */
     private boolean handleEmptyGrave(InventoryCloseEvent event, Player player, Grave grave) {
-        // Claim the completion before firing events: listeners and removeGrave()
-        // can cause other viewers to close recursively or on another region.
-        if (!lootingGraves.add(grave)) return true;
+        if (!plugin.getGraveManager().tryClaimLoot(grave))
+            return true;
 
         boolean completed = false;
         try {
@@ -118,7 +125,8 @@ public class InventoryCloseListener implements Listener {
                 plugin.getEntityManager().runCommands("event.command.loot", player, player.getLocation(), grave);
                 plugin.getEntityManager().sendMessage("message.looted", player, player.getLocation(), grave);
 
-                plugin.getEntityManager().spawnZombie(grave.getLocationDeath(), player, player, grave);
+                Player zombieTarget = getZombieTarget(player, grave);
+                plugin.getEntityManager().spawnZombie(grave.getLocationDeath(), zombieTarget, zombieTarget, grave);
 
                 if (plugin.getConfigManager().getConfigSection("drop.looted-explosion-effect", grave).getBoolean("drop.looted-explosion-effect", false)) {
                     try {
@@ -149,8 +157,8 @@ public class InventoryCloseListener implements Listener {
             }
             return completed;
         } finally {
-            // Cancelled/addon-owned graves must be eligible for a future attempt.
-            if (!completed) lootingGraves.remove(grave);
+            if (!completed)
+                plugin.getGraveManager().releaseLootClaim(grave);
         }
     }
 }
