@@ -56,6 +56,9 @@ settings:
         water-smart: false
         # If the entity suffocates in a wall, try place the grave at the last solid block, then above or below the suffocation column.
         suffocation: true
+        # Should a spot where the player is suffocating (eyes inside a full block) be saved as their last solid block?
+        # Keep false so graves are not placed back inside the wall the player suffocated in.
+        last-solid-suffocating: false
         # If the entity dies in powder snow, try the last solid block first, then place the grave above the powder snow surface.
         powder-snow: true
         # Material names that should be treated as powder snow for placement. Supports * wildcards, for example *_POWDER_SNOW.

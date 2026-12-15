@@ -61,7 +61,7 @@ public class PlayerMoveListener implements Listener {
             if (hasPlayerMoved(event)) {
                 Location location = LocationUtil.roundLocation(player.getLocation());
 
-                if (isLocationSafe(location)) {
+                if (isLocationSafe(location) && (!isSuffocating(player) || allowSuffocatingLastSolid(player))) {
                     plugin.getLocationManager().setLastSolidLocation(player, location.clone());
                 }
 
@@ -99,6 +99,32 @@ public class PlayerMoveListener implements Listener {
         return event.getTo() != null && (event.getTo().getBlockX() != event.getFrom().getBlockX()
                 || event.getTo().getBlockY() != event.getFrom().getBlockY()
                 || event.getTo().getBlockZ() != event.getFrom().getBlockZ());
+    }
+
+    /**
+     * Checks whether the player's eyes are inside a full block, which is when Minecraft deals
+     * suffocation damage. Such a spot must not become the last solid location, or a grave for a
+     * suffocation death could be placed back inside the wall the player suffocated in.
+     * Crawling through a one-block gap is not suffocating: the eyes are then in the open feet block.
+     *
+     * @param player The player to check.
+     * @return True if the player is suffocating, false otherwise.
+     */
+    private boolean isSuffocating(Player player) {
+        Material eye = player.getEyeLocation().getBlock().getType();
+        return eye.isSolid() && eye.isOccluding();
+    }
+
+    /**
+     * Reads {@code placement.last-solid-suffocating}: whether a spot where the player is suffocating
+     * may still be saved as their last solid location. Defaults to false.
+     *
+     * @param player The player.
+     * @return True if suffocating spots may be saved.
+     */
+    private boolean allowSuffocatingLastSolid(Player player) {
+        return plugin.getConfigManager().getConfigSection("placement.last-solid-suffocating", player)
+                .getBoolean("placement.last-solid-suffocating", false);
     }
 
     /**
