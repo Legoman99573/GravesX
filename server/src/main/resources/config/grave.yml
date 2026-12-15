@@ -517,6 +517,9 @@ settings:
       head:
         # Should heads be enabled?
         enabled: false
+        # Which deaths can create a head.
+        # ALL = any death, PLAYER = only when killed by another player (PvP), NON_PLAYER = only when not killed by a player.
+        killer: ALL
         # Chance a head should be created, 0.2 = 20%, 1 = 100%, 0 = 0%.
         percent: 0.2
         # Should heads drop to the ground instead of being stored in the player's grave?

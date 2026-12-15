@@ -1306,6 +1306,27 @@ public class EntityDeathListener implements Listener {
     }
 
     /**
+     * Checks the {@code head.killer} setting against how the entity died.
+     *
+     * @param grave        The grave being created.
+     * @param livingEntity The entity that died.
+     * @return True if a head may be created for this death.
+     */
+    private boolean matchesHeadKiller(Grave grave, LivingEntity livingEntity) {
+        String mode = plugin.getConfigManager().getConfigSection("head.killer", grave)
+                .getString("head.killer", "ALL").toUpperCase(Locale.ROOT);
+
+        Player killer = livingEntity.getKiller();
+        boolean killedByPlayer = killer != null && !killer.getUniqueId().equals(livingEntity.getUniqueId());
+
+        return switch (mode) {
+            case "PLAYER" -> killedByPlayer;
+            case "NON_PLAYER" -> !killedByPlayer;
+            default -> true;
+        };
+    }
+
+    /**
      * Sets up the skull item for the grave.
      *
      * @param grave              The grave to set up.
@@ -1313,6 +1334,7 @@ public class EntityDeathListener implements Listener {
      */
     private void setupSkull(Grave grave, List<ItemStack> graveItemStackList, LivingEntity livingEntity, Location location) {
         if (plugin.getConfigManager().getConfigSection("head.enabled", grave).getBoolean("head.enabled")
+                && matchesHeadKiller(grave, livingEntity)
                 && Math.random() < plugin.getConfigManager().getConfigSection("head.percent", grave).getDouble("head.percent")
                 && grave.getOwnerTexture() != null
                 && grave.getOwnerTextureSignature() != null) {
