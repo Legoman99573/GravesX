@@ -1062,15 +1062,6 @@ public final class ModuleManager {
     }
 
     /**
-     * Logs an info-level message with a modules prefix.
-     *
-     * @param m Message to log.
-     */
-    private void info(String m) {
-        logger.info("[Modules] " + m);
-    }
-
-    /**
      * Logs an info-level message with the modules name as the prefix.
      *
      * @param mi The module info
@@ -1118,26 +1109,5 @@ public final class ModuleManager {
      */
     private void severe(ModuleInfo mi, String m, Throwable t) {
         logger.log(Level.SEVERE, "[" + mi.name() + "] " + m, t);
-    }
-
-    /**
-     * Logs a debug-level message with a modules prefix and a debug type.
-     *
-     * @param m   Message to log.
-     * @param num Debug number (1 info, 2 error/failure).
-     */
-    private void debug(String m, int num) {
-        plugin.debugMessage("[Modules] " + m, num);
-    }
-
-    /**
-     * Logs a debug-level message with the modules name as the prefix and a debug type.
-     *
-     * @param mi  The module info
-     * @param m   Message to log.
-     * @param num Debug number (1 info, 2 error/failure).
-     */
-    private void debug(ModuleInfo mi, String m, int num) {
-        logger.log(Level.SEVERE, "[" + mi.name() + "] " + m, num);
     }
 }

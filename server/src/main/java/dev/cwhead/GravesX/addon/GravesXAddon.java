@@ -169,24 +169,6 @@ public class GravesXAddon {
         return written;
     }
 
-    /**
-     * Helper: copy a single resource from the JAR to a target file if needed.
-     */
-    private static boolean copyResourceIfNeeded(Graves plugin, String resourcePath, File target, boolean replace)
-            throws IOException {
-        if (target.exists() && !replace) return false;
-
-        try (InputStream in = plugin.getResource(resourcePath)) {
-            if (in == null) {
-                plugin.getLogger().warning("Missing bundled resource: " + resourcePath);
-                return false;
-            }
-            Files.createDirectories(target.getParentFile().toPath());
-            Files.copy(in, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            return true;
-        }
-    }
-
     /** Allow letters, numbers, dot, underscore, dash; replace others with '_' */
     private static String sanitize(String s) {
         return s.replaceAll("[^A-Za-z0-9._-]", "_");

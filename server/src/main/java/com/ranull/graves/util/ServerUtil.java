@@ -47,7 +47,7 @@ public class ServerUtil {
         stringList.add("=============================");
         stringList.add("Operating System Information:");
         stringList.add("=============================");
-        stringList.add("OS Name: " + getSystemProperty("os.name"));
+        stringList.add("OS Name: " + getOsName());
         stringList.add("OS Version: " + getSystemProperty("os.version"));
         stringList.add("OS Architecture: " + getSystemProperty("os.arch"));
         stringList.add("Available Processors: " + Runtime.getRuntime().availableProcessors());
@@ -245,7 +245,7 @@ public class ServerUtil {
     }
 
     private static String getOsName() {
-        String osName = System.getProperty("os.name");
+        String osName = getSystemProperty("os.name");
         if (osName.toLowerCase(Locale.ROOT).contains("linux")) {
             return getLinuxOsName();
         }
