@@ -862,7 +862,7 @@ public class EntityManager extends EntityDataManager {
                 plugin.getServer().getPluginManager().callEvent(legacy);
 
                 if (!modern.isCancelled() || !modern.isAddon() || !legacy.isCancelled() || !legacy.isAddon()) {
-                    plugin.getGraveManager().autoLootGrave(entity, loc, grave);
+                    plugin.getGraveManager().autoLootGrave(entity, loc, grave, false);
 
                     if (plugin.getIntegrationManager().hasNoteBlockAPI()) {
                         Player player = (Player) entity;

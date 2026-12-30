@@ -54,7 +54,7 @@ public class EffAutoLootGrave extends Effect {
         Entity entityValue = entity.getSingle(event);
 
         if (api != null && graveValue != null && locationValue != null && entityValue != null) {
-            api.autoLootGrave(entityValue, locationValue, graveValue);
+            api.autoLootGrave(entityValue, locationValue, graveValue, false);
         }
     }
 

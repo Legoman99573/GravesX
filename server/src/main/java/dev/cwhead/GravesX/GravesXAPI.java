@@ -401,12 +401,12 @@ public class GravesXAPI {
      * @param entity   the entity that will loot the grave
      * @param location the location of the grave
      * @param grave    the grave to be looted
-     * @deprecated Since 4.9.9.1. Use {@link dev.cwhead.GravesX.api.grave.GraveManagementAPI#autoLootGrave(Entity, Location, Grave)}.
+     * @deprecated Since 4.9.9.1. Use {@link dev.cwhead.GravesX.api.grave.GraveManagementAPI#autoLootGrave(Entity, Location, Grave, boolean)}.
      */
     @Deprecated(forRemoval = true, since = "4.9.9.1")
     @ApiStatus.ScheduledForRemoval(inVersion = "2027.4.9.1")
     public void autoLootGrave(@NotNull Entity entity, @NotNull Location location, @NotNull Grave grave) {
-        api.gravesManage.autoLootGrave(entity, location, grave);
+        api.gravesManage.autoLootGrave(entity, location, grave, false);
     }
 
     /**

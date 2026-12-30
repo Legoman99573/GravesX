@@ -181,7 +181,7 @@ public class PlayerMoveListener implements Listener {
             plugin.getServer().getPluginManager().callEvent(legacy);
 
             if (!(modern.isCancelled() || modern.isAddon() || legacy.isCancelled() || legacy.isAddon())) {
-                plugin.getGraveManager().autoLootGrave(player, location, grave);
+                plugin.getGraveManager().autoLootGrave(player, location, grave, true);
 
                 if (plugin.getIntegrationManager().hasNoteBlockAPI()) {
                     if (plugin.getIntegrationManager().getNoteBlockAPI().isSongPlayingForPlayer(player)) {

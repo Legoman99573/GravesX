@@ -68,3 +68,6 @@ target/
 
 # Maven flatten plugin
 .flattened-pom.xml
+
+# Local test server
+/test-server/

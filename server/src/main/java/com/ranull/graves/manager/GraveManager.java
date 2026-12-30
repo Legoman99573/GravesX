@@ -2123,19 +2123,26 @@ public class GraveManager {
                     return;
                 }
 
-                for (ItemStack itemStack : inv.getContents()) {
-                    if (itemStack != null) {
-                        world.dropItemNaturally(anchor, itemStack);
-                    }
-                }
-
-                inv.clear();
+                dropInventory(world, anchor, inv);
                 plugin.getDataManager().saveGrave(grave);
             } catch (Throwable t) {
                 plugin.debugMessage("dropGraveItems failed for " + grave.getUUID() + ": " + t.getMessage(), 2);
                 plugin.logStackTrace(t);
             }
         });
+    }
+
+    /**
+     * Drops every item in an inventory and clears it. Must run on the thread that owns the location.
+     */
+    private void dropInventory(World world, Location location, Inventory inventory) {
+        for (ItemStack itemStack : inventory.getContents()) {
+            if (itemStack != null) {
+                world.dropItemNaturally(location, itemStack);
+            }
+        }
+
+        inventory.clear();
     }
 
     /**
@@ -2347,7 +2354,7 @@ public class GraveManager {
                         plugin.getServer().getPluginManager().callEvent(legacy);
 
                         if (!modern.isCancelled() || !modern.isAddon() || !legacy.isCancelled() || !legacy.isAddon()) {
-                            autoLootGrave(player, location, grave);
+                            autoLootGrave(player, location, grave, false);
 
                             if (plugin.getIntegrationManager().hasNoteBlockAPI()) {
                                 if (plugin.getIntegrationManager().getNoteBlockAPI().isSongPlayingForPlayer(player)) {
@@ -2515,8 +2522,38 @@ public class GraveManager {
      * @param entity   the entity looting the grave.
      * @param location the location of the grave.
      * @param grave    the grave to be looted.
+     * @deprecated Use {@link #autoLootGrave(Entity, Location, Grave, boolean)} instead. This method leaves items that
+     * do not fit in the grave, the same as passing {@code false}.
      */
+    @Deprecated
     public void autoLootGrave(Entity entity, Location location, Grave grave) {
+        autoLootGrave(entity, location, grave, false);
+    }
+
+    /**
+     * Automatically loots a grave for a player, optionally dropping whatever does not fit.
+     *
+     * @param entity        the entity looting the grave.
+     * @param location      the location of the grave.
+     * @param grave         the grave to be looted.
+     * @param dropLeftovers true to drop items that do not fit in the player's inventory at the location, which
+     *                      empties and removes the grave; false to leave them in the grave.
+     */
+    public void autoLootGrave(Entity entity, Location location, Grave grave, boolean dropLeftovers) {
+        autoLootGrave(entity, location, grave, dropLeftovers, null);
+    }
+
+    /**
+     * Automatically loots a grave for a player, optionally dropping whatever does not fit.
+     *
+     * @param entity        the entity looting the grave.
+     * @param location      the location of the grave.
+     * @param grave         the grave to be looted.
+     * @param dropLeftovers true to drop items that do not fit in the player's inventory at the location, which
+     *                      empties and removes the grave; false to leave them in the grave.
+     * @param onLooted      run once the grave is empty and has been removed, or null. Not run while items remain.
+     */
+    public void autoLootGrave(Entity entity, Location location, Grave grave, boolean dropLeftovers, @Nullable Runnable onLooted) {
         if (!(entity instanceof Player player)) {
             return;
         }
@@ -2581,6 +2618,10 @@ public class GraveManager {
 
             player.updateInventory();
 
+            if (dropLeftovers) {
+                dropInventory(anchor.getWorld(), anchor, grave.getInventory());
+            }
+
             plugin.getDataManager().updateGrave(grave, "inventory", InventoryUtil.inventoryToString(grave.getInventory(), plugin));
 
             plugin.getEntityManager().runCommands("event.command.open", player, location, grave);
@@ -2600,6 +2641,10 @@ public class GraveManager {
 
                 removeGrave(grave);
                 closeGrave(grave);
+
+                if (onLooted != null) {
+                    onLooted.run();
+                }
 
                 plugin.debugMessage("Grave " + grave.getUUID() + " autolooted by " + player.getName(), 1);
             } else {

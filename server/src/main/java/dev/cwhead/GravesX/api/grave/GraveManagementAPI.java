@@ -61,9 +61,25 @@ public class GraveManagementAPI {
      * @param entity   the entity that will loot the grave
      * @param location the location of the grave
      * @param grave    the grave to be looted
+     * @deprecated Use {@link #autoLootGrave(Entity, Location, Grave, boolean)} instead. This method leaves items that
+     * do not fit in the grave, the same as passing {@code false}.
      */
+    @Deprecated
     public void autoLootGrave(@NotNull Entity entity, @NotNull Location location, @NotNull Grave grave) {
-        plugin.getGraveManager().autoLootGrave(entity, location, grave);
+        autoLootGrave(entity, location, grave, false);
+    }
+
+    /**
+     * Automatically loots the specified grave for the given entity, optionally dropping whatever does not fit.
+     *
+     * @param entity        the entity that will loot the grave
+     * @param location      the location of the grave
+     * @param grave         the grave to be looted
+     * @param dropLeftovers true to drop items that do not fit in the player's inventory at the location, which
+     *                      empties and removes the grave; false to leave them in the grave
+     */
+    public void autoLootGrave(@NotNull Entity entity, @NotNull Location location, @NotNull Grave grave, boolean dropLeftovers) {
+        plugin.getGraveManager().autoLootGrave(entity, location, grave, dropLeftovers);
     }
 
     /**

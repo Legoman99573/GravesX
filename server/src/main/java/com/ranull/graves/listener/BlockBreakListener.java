@@ -97,18 +97,18 @@ public class BlockBreakListener implements Listener {
             boolean dropItemsFinal = modern.isDropItems() && legacy.isDropItems();
             modern.setDropItems(dropItemsFinal);
 
-            if (plugin.getConfigManager().getConfigSection("drop.auto-loot.enabled", grave).getBoolean("drop.auto-loot.enabled") && plugin.getConfigManager().getConfigSection("drop.auto-loot.break", grave).getBoolean("drop.auto-loot.break")) {
-                if (player.isSneaking()) {
-                    handleAutoLoot(event, player, block, grave, modern);
-                } else {
-                    explodeEffectGrave(grave);
-                    plugin.getGraveManager().breakGrave(block.getLocation(), grave);
-                }
-            } else if (dropItemsFinal) {
-                explodeEffectGrave(grave);
+            boolean autoLoot = plugin.getConfigManager().getConfigSection("drop.auto-loot.enabled", grave).getBoolean("drop.auto-loot.enabled");
+            boolean breakWithLeftovers = plugin.getConfigManager().getConfigSection("drop.auto-loot.break", grave).getBoolean("drop.auto-loot.break");
+
+            if (autoLoot && player.isSneaking()) {
+                handleAutoLoot(event, player, block, grave, modern, breakWithLeftovers);
+                return;
+            }
+
+            explodeEffectGrave(grave);
+            if (dropItemsFinal || (autoLoot && breakWithLeftovers)) {
                 plugin.getGraveManager().breakGrave(block.getLocation(), grave);
             } else {
-                explodeEffectGrave(grave);
                 plugin.getGraveManager().removeGrave(grave);
             }
 
@@ -135,15 +135,18 @@ public class BlockBreakListener implements Listener {
     }
 
     /**
-     * Handles the auto-loot process when breaking a grave.
+     * Handles the auto-loot process when breaking a grave. The block must never disappear while the grave still
+     * holds items, otherwise the grave can no longer be opened.
      *
-     * @param event           The BlockBreakEvent.
-     * @param player          The player breaking the block.
-     * @param block           The block being broken.
-     * @param grave           The grave associated with the block.
-     * @param graveBreakEvent The GraveBreakEvent.
+     * @param event              The BlockBreakEvent.
+     * @param player             The player breaking the block.
+     * @param block              The block being broken.
+     * @param grave              The grave associated with the block.
+     * @param graveBreakEvent    The GraveBreakEvent.
+     * @param breakWithLeftovers True to break the grave and drop items that do not fit in the player's inventory,
+     *                           false to keep the grave until it is empty.
      */
-    private void handleAutoLoot(BlockBreakEvent event, Player player, Block block, Grave grave, GraveBreakEvent graveBreakEvent) {
+    private void handleAutoLoot(BlockBreakEvent event, Player player, Block block, Grave grave, GraveBreakEvent graveBreakEvent, boolean breakWithLeftovers) {
         Location hitLoc = block.getLocation();
 
         GraveAutoLootEvent modern = new GraveAutoLootEvent(player, hitLoc, grave);
@@ -152,36 +155,33 @@ public class BlockBreakListener implements Listener {
         com.ranull.graves.event.GraveAutoLootEvent legacy = new com.ranull.graves.event.GraveAutoLootEvent(player, hitLoc, grave);
         plugin.getServer().getPluginManager().callEvent(legacy);
 
-        if (modern.isCancelled() || modern.isAddon() || legacy.isCancelled() || legacy.isAddon()) {
+        if (modern.isAddon() || legacy.isAddon()) {
+            finalizeGraveBreak(player, block, grave);
             return;
         }
 
-        if (graveBreakEvent.isDropItems()) {
-            try {
-                Location loc = grave.getLocationDeath();
-                Objects.requireNonNull(loc.getWorld()).spawnParticle(CompatibilityParticleEnum.valueOf("EXPLOSION"), loc, 1);
-                try {
-                    loc.getWorld().playSound(loc, Objects.requireNonNull(CompatibilitySoundEnum.valueOf("ENTITY_GENERIC_EXPLODE")), 1.0f, 1.0f);
-                } catch (Exception e) {
-                    // TODO(2027.4.9.1): Remove the pre-1.9 EXPLODE sound fallback.
-                    loc.getWorld().playSound(loc, Objects.requireNonNull(CompatibilitySoundEnum.valueOf("EXPLODE")), 1.0f, 1.0f); // pre 1.9
-                }
-            } catch (Exception ignored) {
-                // ignored
-            }
-
-            plugin.getGraveManager().autoLootGrave(player, hitLoc, grave);
-
-            if (plugin.getIntegrationManager().hasNoteBlockAPI()) {
-                if (plugin.getIntegrationManager().getNoteBlockAPI().isSongPlayingForPlayer(player)) {
-                    plugin.getIntegrationManager().getNoteBlockAPI().stopSongForPlayer(player);
-                }
-                if (plugin.getIntegrationManager().getNoteBlockAPI().isSongPlayingForAllPlayers()) {
-                    plugin.getIntegrationManager().getNoteBlockAPI().stopSongForAllPlayers();
-                }
-            }
-        } else {
+        if (modern.isCancelled() || legacy.isCancelled() || !graveBreakEvent.isDropItems()) {
             event.setCancelled(true);
+            return;
+        }
+
+        if (!breakWithLeftovers) {
+            // Removing the emptied grave also removes its block, so the block only goes once nothing is left.
+            event.setCancelled(true);
+        }
+
+        plugin.getGraveManager().autoLootGrave(player, hitLoc, grave, breakWithLeftovers, () -> {
+            explodeEffectGrave(grave);
+            plugin.getEntityManager().runCommands("event.command.break", player, hitLoc, grave);
+        });
+
+        if (plugin.getIntegrationManager().hasNoteBlockAPI()) {
+            if (plugin.getIntegrationManager().getNoteBlockAPI().isSongPlayingForPlayer(player)) {
+                plugin.getIntegrationManager().getNoteBlockAPI().stopSongForPlayer(player);
+            }
+            if (plugin.getIntegrationManager().getNoteBlockAPI().isSongPlayingForAllPlayers()) {
+                plugin.getIntegrationManager().getNoteBlockAPI().stopSongForAllPlayers();
+            }
         }
     }
 
