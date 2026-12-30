@@ -41,7 +41,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  */
 public final class ConfigManager {
 
-    public static final int CURRENT_CONFIG_VERSION = 28;
+    public static final int CURRENT_CONFIG_VERSION = 29;
 
     private final Graves plugin;
     private final Paths paths;
