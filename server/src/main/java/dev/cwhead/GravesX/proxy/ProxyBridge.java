@@ -12,6 +12,8 @@ import dev.cwhead.GravesX.event.GraveNetworkTeleportEvent;
 import me.croabeast.scheduler.GlobalTask;
 import dev.cwhead.GravesXCommon.network.NetworkKey;
 import dev.cwhead.GravesXCommon.network.SecureChannel;
+import dev.cwhead.GravesXCommon.network.Protocol;
+import dev.cwhead.GravesXCommon.network.Protocol.GraveSummary;
 import net.md_5.bungee.api.chat.ClickEvent;
 import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.Bukkit;
@@ -24,9 +26,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.messaging.PluginMessageListener;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -43,23 +43,8 @@ import java.util.function.Consumer;
  * Bridge between GravesX and the GravesX Velocity/BungeeCord proxy plugin.
  */
 public class ProxyBridge implements PluginMessageListener {
-    public static final String CHANNEL = "gravesx:proxy";
-    public static final int PROTOCOL_VERSION = 4;
-    private static final byte HELLO = 0x01;
-    private static final byte GRAVES_UPDATE = 0x02;
-    private static final byte NETWORK_REQUEST = 0x04;
-    private static final byte NETWORK_LIST_REQUEST = 0x05;
-    private static final byte TELEPORT_GRAVE_REQUEST = 0x06;
-    private static final byte RETURN_REQUEST = 0x07;
-    private static final byte SYNC_BEGIN = 0x08;
-    private static final byte SYNC_END = 0x09;
-    private static final byte PING = 0x0A;
-    private static final byte SYNC_COMPLETE = 0x16;
-    private static final byte QUERY = 0x11;
-    private static final byte TELEPORT_EXECUTE = 0x12;
-    private static final byte NETWORK_RESPONSE = 0x13;
-    private static final byte ACK = 0x14;
-    private static final byte NETWORK_LIST_RESPONSE = 0x15;
+    public static final String CHANNEL = Protocol.CHANNEL;
+    public static final int PROTOCOL_VERSION = Protocol.VERSION;
 
     /**
      * How long the grave list GUI waits for the proxy before opening with local graves only.
@@ -177,7 +162,7 @@ public class ProxyBridge implements PluginMessageListener {
         // After /graves reload players are already online: ask the proxy to introduce itself (it answers with QUERY).
         Player carrier = anyPlayer();
         if (carrier != null) {
-            send(carrier, build(PING, out -> { }));
+            send(carrier, Protocol.build(Protocol.PING, out -> { }));
         }
     }
 
@@ -199,7 +184,7 @@ public class ProxyBridge implements PluginMessageListener {
         List<UUID> owners = new ArrayList<>(snapshot.keySet());
         int graveCount = snapshot.values().stream().mapToInt(List::size).sum();
 
-        send(carrier, build(SYNC_BEGIN, out -> out.writeLong(id)));
+        send(carrier, Protocol.build(Protocol.SYNC_BEGIN, out -> out.writeLong(id)));
         sendSyncBatch(carrier, id, snapshot, owners, 0, graveCount);
     }
 
@@ -237,7 +222,7 @@ public class ProxyBridge implements PluginMessageListener {
             return;
         }
 
-        send(carrier, build(SYNC_END, out -> {
+        send(carrier, Protocol.build(Protocol.SYNC_END, out -> {
             out.writeLong(id);
             out.writeInt(owners.size());
         }));
@@ -327,7 +312,7 @@ public class ProxyBridge implements PluginMessageListener {
     public void requestNetworkList(Player player, Consumer<List<NetworkGrave>> callback) {
         ListRequest request = new ListRequest(tokens.incrementAndGet(), callback);
         listRequests.put(player.getUniqueId(), request);
-        send(player, build(NETWORK_LIST_REQUEST, out -> { }));
+        send(player, Protocol.build(Protocol.NETWORK_LIST_REQUEST, out -> { }));
 
         plugin.getSchedulerManager().runTaskLater(player, () -> {
             if (listRequests.remove(player.getUniqueId(), request) && player.isOnline()) {
@@ -370,9 +355,9 @@ public class ProxyBridge implements PluginMessageListener {
         if (pre.isCancelled())
             return;
 
-        Runnable send = () -> request(player, build(TELEPORT_GRAVE_REQUEST, out -> {
+        Runnable send = () -> request(player, Protocol.build(Protocol.TELEPORT_GRAVE_REQUEST, out -> {
             out.writeUTF(server);
-            writeUuid(out, graveId);
+            Protocol.writeUuid(out, graveId);
         }));
 
         long delay = Math.max(0L, plugin.getConfig().getLong("settings.integration.proxy.teleport.delay", 0L));
@@ -587,7 +572,7 @@ public class ProxyBridge implements PluginMessageListener {
      * @param carrier the online player whose connection carries the message
      */
     private void sendHello(Player carrier) {
-        send(carrier, build(HELLO, out -> {
+        send(carrier, Protocol.build(Protocol.HELLO, out -> {
             out.writeInt(PROTOCOL_VERSION);
             out.writeUTF(plugin.getDescription().getVersion());
         }));
@@ -638,19 +623,14 @@ public class ProxyBridge implements PluginMessageListener {
         if (!force && previous != null && previous == fingerprint) return;
 
         List<Grave> shown = graves.size() > max ? graves.subList(0, max) : graves;
-        send(carrier, build(GRAVES_UPDATE, out -> {
-            writeUuid(out, owner);
+        send(carrier, Protocol.build(Protocol.GRAVES_UPDATE, out -> {
+            Protocol.writeUuid(out, owner);
             out.writeInt(graves.size());
             out.writeInt(shown.size());
 
             for (Grave g : shown) {
                 LocationData ld = g.getLocationDeathData();
-                writeUuid(out, g.getUUID());
-                out.writeUTF(ld.getWorldName());
-                out.writeDouble(ld.getX());
-                out.writeDouble(ld.getY());
-                out.writeDouble(ld.getZ());
-                out.writeLong(g.getTimeCreation());
+                new GraveSummary(g.getUUID(), ld.getWorldName(), ld.getX(), ld.getY(), ld.getZ(), g.getTimeCreation()).write(out);
             }
         }));
     }
@@ -708,7 +688,7 @@ public class ProxyBridge implements PluginMessageListener {
             byte op = in.readByte();
             proxyDetected = true;
             switch (op) {
-                case QUERY -> {
+                case Protocol.QUERY -> {
                     in.readInt(); // proxy protocol version; HELLO reports ours and the proxy warns on mismatch
                     if (in.available() > 0) {
                         serverName = in.readUTF();
@@ -732,7 +712,7 @@ public class ProxyBridge implements PluginMessageListener {
                     }
                 }
 
-                case SYNC_COMPLETE -> {
+                case Protocol.SYNC_COMPLETE -> {
                     long id = in.readLong();
                     if (id == pendingSyncId) {
                         pendingSyncId = 0L;
@@ -742,23 +722,23 @@ public class ProxyBridge implements PluginMessageListener {
                     }
                 }
 
-                case ACK -> awaiting.remove(player.getUniqueId());
+                case Protocol.ACK -> awaiting.remove(player.getUniqueId());
 
-                case TELEPORT_EXECUTE -> {
-                    UUID target = readUuid(in);
-                    UUID grave = readUuid(in);
+                case Protocol.TELEPORT_EXECUTE -> {
+                    UUID target = Protocol.readUuid(in);
+                    UUID grave = Protocol.readUuid(in);
                     String origin = in.available() > 0 ? in.readUTF() : "";
                     if (target.equals(player.getUniqueId())) {
                         executeTeleport(player, grave, origin.isEmpty() ? null : origin);
                     }
                 }
 
-                case NETWORK_RESPONSE -> {
+                case Protocol.NETWORK_RESPONSE -> {
                     awaiting.remove(player.getUniqueId());
                     showNetwork(player, in);
                 }
 
-                case NETWORK_LIST_RESPONSE -> {
+                case Protocol.NETWORK_LIST_RESPONSE -> {
                     List<NetworkGrave> graves = readNetworkList(in);
                     ListRequest request = listRequests.remove(player.getUniqueId());
                     if (request != null) {
@@ -896,7 +876,7 @@ public class ProxyBridge implements PluginMessageListener {
         if (origin == null || origin.isEmpty() || origin.equalsIgnoreCase(serverName))
             return;
 
-        send(player, build(RETURN_REQUEST, out -> out.writeUTF(origin)));
+        send(player, Protocol.build(Protocol.RETURN_REQUEST, out -> out.writeUTF(origin)));
     }
 
     /**
@@ -926,14 +906,14 @@ public class ProxyBridge implements PluginMessageListener {
         String sub = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "";
         switch (sub) {
             // The proxy identifies the player from the connection that carried the message.
-            case "" -> request(player, build(NETWORK_REQUEST, out -> out.writeUTF("")));
+            case "" -> request(player, Protocol.build(Protocol.NETWORK_REQUEST, out -> out.writeUTF("")));
 
             case "list" -> {
                 if (args.length < 3) {
                     message(player, "usage-list");
                     return;
                 }
-                request(player, build(NETWORK_REQUEST, out -> out.writeUTF(args[2])));
+                request(player, Protocol.build(Protocol.NETWORK_REQUEST, out -> out.writeUTF(args[2])));
             }
 
             case "tp", "teleport" -> {
@@ -1010,7 +990,7 @@ public class ProxyBridge implements PluginMessageListener {
      * @throws IOException if reading or writing fails
      */
     private void showNetwork(Player player, DataInputStream in) throws IOException {
-        readUuid(in); // player id, already known
+        Protocol.readUuid(in); // player id, already known
         String detail = in.readUTF();
         int servers = in.readInt();
 
@@ -1055,22 +1035,17 @@ public class ProxyBridge implements PluginMessageListener {
         long now = System.currentTimeMillis();
 
         for (int i = 0; i < graves; i++) {
-            UUID graveId = readUuid(in);
-            String world = in.readUTF();
-            double x = in.readDouble();
-            double y = in.readDouble();
-            double z = in.readDouble();
-            long created = in.readLong();
+            GraveSummary grave = GraveSummary.read(in);
 
             TextComponent line = component(format(player, "grave", false,
                     "server", detail,
-                    "world", world,
-                    "x", String.valueOf(Math.round(x)),
-                    "y", String.valueOf(Math.round(y)),
-                    "z", String.valueOf(Math.round(z)),
-                    "age", age(plugin, player, now - created)));
+                    "world", grave.world(),
+                    "x", String.valueOf(Math.round(grave.x())),
+                    "y", String.valueOf(Math.round(grave.y())),
+                    "z", String.valueOf(Math.round(grave.z())),
+                    "age", age(plugin, player, now - grave.created())));
             if (canTeleport && !detail.isEmpty()) {
-                line.addExtra(button(format(player, "button-teleport", false, "server", detail), "/graves network tp " + detail + " " + graveId));
+                line.addExtra(button(format(player, "button-teleport", false, "server", detail), "/graves network tp " + detail + " " + grave.id()));
             }
 
             send(player, line);
@@ -1164,8 +1139,8 @@ public class ProxyBridge implements PluginMessageListener {
             in.readInt(); // total on that server; we list what was sent
             int n = in.readInt();
             for (int i = 0; i < n; i++) {
-                graves.add(new NetworkGrave(server, readUuid(in), in.readUTF(),
-                        in.readDouble(), in.readDouble(), in.readDouble(), in.readLong()));
+                GraveSummary g = GraveSummary.read(in);
+                graves.add(new NetworkGrave(server, g.id(), g.world(), g.x(), g.y(), g.z(), g.created()));
             }
         }
         return graves;
@@ -1212,61 +1187,5 @@ public class ProxyBridge implements PluginMessageListener {
 
         String text = plugin.getLanguageManager().get(viewer, "message.network." + key);
         return (text == null ? "" : text).replace("%amount%", String.valueOf(amount));
-    }
-
-    /**
-     * Writes a message payload.
-     */
-    private interface Writer {
-        /**
-         * Writes the message payload.
-         *
-         * @param out the message being built
-         * @throws IOException if reading or writing fails
-         */
-        void write(DataOutputStream out) throws IOException;
-    }
-
-    /**
-     * Builds an unsigned message: the opcode, then the payload. {@link #send(Player, byte[])} signs it.
-     *
-     * @param op the opcode
-     * @param writer writes the payload
-     * @return the message bytes
-     */
-    private static byte[] build(byte op, Writer writer) {
-        try {
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            DataOutputStream out = new DataOutputStream(bytes);
-            out.writeByte(op);
-            writer.write(out);
-
-            return bytes.toByteArray();
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    /**
-     * Writes a UUID as two longs.
-     *
-     * @param out the message being built
-     * @param uuid the UUID to write
-     * @throws IOException if reading or writing fails
-     */
-    private static void writeUuid(DataOutputStream out, UUID uuid) throws IOException {
-        out.writeLong(uuid.getMostSignificantBits());
-        out.writeLong(uuid.getLeastSignificantBits());
-    }
-
-    /**
-     * Reads a UUID written as two longs.
-     *
-     * @param in the message being read
-     * @return the UUID
-     * @throws IOException if reading or writing fails
-     */
-    private static UUID readUuid(DataInputStream in) throws IOException {
-        return new UUID(in.readLong(), in.readLong());
     }
 }

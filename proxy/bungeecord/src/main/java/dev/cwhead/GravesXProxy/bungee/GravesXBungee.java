@@ -2,7 +2,7 @@ package dev.cwhead.GravesXProxy.bungee;
 
 import com.alessiodp.libby.StandaloneLibraryManager;
 import com.alessiodp.libby.logging.adapters.JDKLogAdapter;
-import dev.cwhead.GravesXProxy.protocol.Protocol;
+import dev.cwhead.GravesXCommon.network.Protocol;
 import dev.cwhead.GravesXProxy.ProxyCore;
 import dev.cwhead.GravesXProxy.library.ProxyLibraries;
 import dev.cwhead.GravesXProxy.bungee.command.BungeeAdminCommand;

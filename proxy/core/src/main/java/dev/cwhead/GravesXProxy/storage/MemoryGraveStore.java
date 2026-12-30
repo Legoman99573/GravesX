@@ -1,6 +1,6 @@
 package dev.cwhead.GravesXProxy.storage;
 
-import dev.cwhead.GravesXProxy.protocol.Protocol.GraveSummary;
+import dev.cwhead.GravesXCommon.network.Protocol.GraveSummary;
 
 import java.io.IOException;
 import java.net.URLDecoder;

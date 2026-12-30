@@ -1,6 +1,6 @@
 package dev.cwhead.GravesXProxy.bungee.listener;
 
-import dev.cwhead.GravesXProxy.protocol.Protocol;
+import dev.cwhead.GravesXCommon.network.Protocol;
 import dev.cwhead.GravesXProxy.ProxyCore;
 import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.connection.Server;

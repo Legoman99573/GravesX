@@ -1,6 +1,6 @@
 package dev.cwhead.GravesXProxy;
 
-import dev.cwhead.GravesXProxy.protocol.Protocol.GraveSummary;
+import dev.cwhead.GravesXCommon.network.Protocol.GraveSummary;
 import dev.cwhead.GravesXProxy.command.ProxyAdminCommand;
 import dev.cwhead.GravesXCommon.network.SecureChannel;
 import dev.cwhead.GravesXProxy.config.DatabaseConfig;
@@ -13,7 +13,7 @@ import dev.cwhead.GravesXProxy.storage.GraveStore;
 import dev.cwhead.GravesXProxy.storage.MemoryGraveStore;
 import dev.cwhead.GravesXProxy.storage.SqlDialect;
 import dev.cwhead.GravesXProxy.storage.SqlGraveStore;
-import dev.cwhead.GravesXProxy.protocol.Protocol;
+import dev.cwhead.GravesXCommon.network.Protocol;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -513,7 +513,7 @@ public final class ProxyCore {
         async("pruning graves on " + server, () -> store.retainOwners(server, owners));
         queueSave();
         platform.info("Full grave sync from '" + server + "': " + expectedOwners + " player(s) with graves.");
-        sendToBackend(carrier, simple(Protocol.SYNC_COMPLETE, out -> out.writeLong(id)));
+        sendToBackend(carrier, Protocol.build(Protocol.SYNC_COMPLETE, out -> out.writeLong(id)));
     }
 
     /**
@@ -523,7 +523,7 @@ public final class ProxyCore {
      * @return the unsigned QUERY message
      */
     private byte[] queryPacket(String server) {
-        return simple(Protocol.QUERY, out -> {
+        return Protocol.build(Protocol.QUERY, out -> {
             out.writeInt(Protocol.VERSION);
             out.writeUTF(server);
             out.writeLong(sessionId);
@@ -580,7 +580,7 @@ public final class ProxyCore {
      * @param graveId UUID of the grave
      */
     private void handleTeleportGraveRequest(UUID player, String requested, UUID graveId) {
-        sendToBackend(player, simple(Protocol.ACK, out -> { }));
+        sendToBackend(player, Protocol.build(Protocol.ACK, out -> { }));
 
         String target = resolveServer(requested);
         if (target == null) {
@@ -712,39 +712,6 @@ public final class ProxyCore {
     }
 
     /**
-     * Writes a message payload.
-     */
-    private interface Writer {
-        /**
-         * Writes the message payload.
-         *
-         * @param out the message being built
-         * @throws IOException if reading or writing fails
-         */
-        void write(DataOutputStream out) throws IOException;
-    }
-
-    /**
-     * Builds an unsigned message: the opcode, then the payload.
-     *
-     * @param op the opcode from {@link Protocol}
-     * @param writer writes the payload
-     * @return the message bytes
-     */
-    private static byte[] simple(byte op, Writer writer) {
-        try {
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            DataOutputStream out = new DataOutputStream(bytes);
-            out.writeByte(op);
-            writer.write(out);
-
-            return bytes.toByteArray();
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    /**
      * Builds the TELEPORT_EXECUTE message that tells the grave's server to teleport the player.
      *
      * @param player UUID of the player
@@ -753,7 +720,7 @@ public final class ProxyCore {
      * @return the unsigned message
      */
     private static byte[] executePacket(UUID player, UUID grave, String origin) {
-        return simple(Protocol.TELEPORT_EXECUTE, out -> {
+        return Protocol.build(Protocol.TELEPORT_EXECUTE, out -> {
             Protocol.writeUuid(out, player);
             Protocol.writeUuid(out, grave);
             out.writeUTF(origin);

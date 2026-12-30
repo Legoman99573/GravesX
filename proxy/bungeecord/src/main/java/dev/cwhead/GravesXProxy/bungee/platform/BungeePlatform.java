@@ -1,6 +1,6 @@
 package dev.cwhead.GravesXProxy.bungee.platform;
 
-import dev.cwhead.GravesXProxy.protocol.Protocol;
+import dev.cwhead.GravesXCommon.network.Protocol;
 import dev.cwhead.GravesXProxy.platform.ProxyPlatform;
 import dev.cwhead.GravesXProxy.bungee.message.BungeeMessageFormatter;
 import net.md_5.bungee.api.chat.BaseComponent;

@@ -1,5 +1,6 @@
-package dev.cwhead.GravesXProxy.protocol;
+package dev.cwhead.GravesXCommon.network;
 
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -7,7 +8,7 @@ import java.util.UUID;
 
 /**
  * Wire protocol shared between the GravesX backend plugin and the proxy plugin.
- * Keep the opcodes and payloads in sync with dev.cwhead.GravesX.proxy.ProxyBridge in the server plugin.
+ * Both plugins use this class, so opcodes and payloads are only defined here.
  * Every message is wrapped in a signed {@code SecureChannel} envelope.
  */
 public final class Protocol {
@@ -88,6 +89,40 @@ public final class Protocol {
      * Constants only; not instantiated.
      */
     private Protocol() {}
+
+    /**
+     * Writes a message payload.
+     */
+    @FunctionalInterface
+    public interface Writer {
+        /**
+         * Writes the message payload.
+         *
+         * @param out the message being built
+         * @throws IOException if reading or writing fails
+         */
+        void write(DataOutputStream out) throws IOException;
+    }
+
+    /**
+     * Builds an unsigned message: the opcode, then the payload.
+     *
+     * @param op the opcode
+     * @param writer writes the payload
+     * @return the message bytes
+     */
+    public static byte[] build(byte op, Writer writer) {
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            DataOutputStream out = new DataOutputStream(bytes);
+            out.writeByte(op);
+            writer.write(out);
+
+            return bytes.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /**
      * One grave as the proxy stores it: id, world, position and creation time.

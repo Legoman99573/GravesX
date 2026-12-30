@@ -4,7 +4,7 @@ import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
-import dev.cwhead.GravesXProxy.protocol.Protocol;
+import dev.cwhead.GravesXCommon.network.Protocol;
 import dev.cwhead.GravesXProxy.platform.ProxyPlatform;
 import dev.cwhead.GravesXProxy.velocity.message.VelocityMessageFormatter;
 import net.kyori.adventure.text.Component;
