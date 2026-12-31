@@ -19,7 +19,7 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <java.version>17</java.version>
-        <build.revision>2026.4.9.4</build.revision>
+        <build.revision>2026.4.9.5</build.revision>
         <build.suffix>-self</build.suffix>
 
         <libby.version>2.0.1-graves2</libby.version>
