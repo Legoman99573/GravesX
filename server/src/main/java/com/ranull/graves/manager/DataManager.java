@@ -1241,13 +1241,13 @@ public class DataManager {
                                 + "uuid VARCHAR(255) UNIQUE,"
                                 + "owner_type VARCHAR(255),"
                                 + "owner_name VARCHAR(255),"
-                                + "owner_name_display VARCHAR(255),"
+                                + "owner_name_display TEXT,"
                                 + "owner_uuid VARCHAR(255),"
                                 + "owner_texture TEXT,"
                                 + "owner_texture_signature TEXT,"
                                 + "killer_type VARCHAR(255),"
                                 + "killer_name VARCHAR(255),"
-                                + "killer_name_display VARCHAR(255),"
+                                + "killer_name_display TEXT,"
                                 + "killer_uuid VARCHAR(255),"
                                 + "location_death VARCHAR(255),"
                                 + "yaw REAL,"
@@ -1270,13 +1270,13 @@ public class DataManager {
                                 + "uuid NVARCHAR(255) UNIQUE,"
                                 + "owner_type NVARCHAR(255),"
                                 + "owner_name NVARCHAR(255),"
-                                + "owner_name_display NVARCHAR(255),"
+                                + "owner_name_display NVARCHAR(MAX),"
                                 + "owner_uuid NVARCHAR(255),"
                                 + "owner_texture NVARCHAR(MAX),"
                                 + "owner_texture_signature NVARCHAR(MAX),"
                                 + "killer_type NVARCHAR(255),"
                                 + "killer_name NVARCHAR(255),"
-                                + "killer_name_display NVARCHAR(255),"
+                                + "killer_name_display NVARCHAR(MAX),"
                                 + "killer_uuid NVARCHAR(255),"
                                 + "location_death NVARCHAR(255),"
                                 + "yaw FLOAT,"
@@ -1298,13 +1298,13 @@ public class DataManager {
                                 + "uuid VARCHAR(255) UNIQUE,"
                                 + "owner_type VARCHAR(255),"
                                 + "owner_name VARCHAR(255),"
-                                + "owner_name_display VARCHAR(255),"
+                                + "owner_name_display TEXT,"
                                 + "owner_uuid VARCHAR(255),"
                                 + "owner_texture LONGTEXT,"
                                 + "owner_texture_signature LONGTEXT,"
                                 + "killer_type VARCHAR(255),"
                                 + "killer_name VARCHAR(255),"
-                                + "killer_name_display VARCHAR(255),"
+                                + "killer_name_display TEXT,"
                                 + "killer_uuid VARCHAR(255),"
                                 + "location_death VARCHAR(255),"
                                 + "yaw FLOAT(16),"
@@ -1326,8 +1326,6 @@ public class DataManager {
         }
 
         addColumnIfNotExists(name, "uuid", "VARCHAR(255) UNIQUE");
-        // Do not ALTER with UNIQUE on every startup for MySQL/MariaDB, as some engines can
-        // create duplicate unique keys repeatedly and eventually hit key-count limits.
         alterColumnIfExists(name, "uuid", "VARCHAR(255)");
 
         addColumnIfNotExists(name, "owner_type", "VARCHAR(255)");
@@ -1336,8 +1334,8 @@ public class DataManager {
         addColumnIfNotExists(name, "owner_name", "VARCHAR(255)");
         alterColumnIfExists(name, "owner_name", "VARCHAR(255)");
 
-        addColumnIfNotExists(name, "owner_name_display", "VARCHAR(255)");
-        alterColumnIfExists(name, "owner_name_display", "VARCHAR(255)");
+        addColumnIfNotExists(name, "owner_name_display", type == Type.MSSQL ? "NVARCHAR(MAX)" : "TEXT");
+        alterColumnIfExists(name, "owner_name_display", type == Type.MSSQL ? "NVARCHAR(MAX)" : "TEXT");
 
         addColumnIfNotExists(name, "owner_uuid", "VARCHAR(255)");
         alterColumnIfExists(name, "owner_uuid", "VARCHAR(255)");
@@ -1369,8 +1367,8 @@ public class DataManager {
         addColumnIfNotExists(name, "killer_name", "VARCHAR(255)");
         alterColumnIfExists(name, "killer_name", "VARCHAR(255)");
 
-        addColumnIfNotExists(name, "killer_name_display", "VARCHAR(255)");
-        alterColumnIfExists(name, "killer_name_display", "VARCHAR(255)");
+        addColumnIfNotExists(name, "killer_name_display", type == Type.MSSQL ? "NVARCHAR(MAX)" : "TEXT");
+        alterColumnIfExists(name, "killer_name_display", type == Type.MSSQL ? "NVARCHAR(MAX)" : "TEXT");
 
         addColumnIfNotExists(name, "killer_uuid", "VARCHAR(255)");
         alterColumnIfExists(name, "killer_uuid", "VARCHAR(255)");
